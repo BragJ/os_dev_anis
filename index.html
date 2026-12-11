@@ -1,0 +1,1150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CSNS-ANIS (BL11) · By-Shutter 自动实验记录与联锁监控台账</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Phosphor Icons -->
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+    * { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #090d16; }
+    ::-webkit-scrollbar-thumb { background: #24344d; border-radius: 3px; }
+    @keyframes pulse-border {
+      0%, 100% { border-color: rgba(245, 158, 11, 0.8); box-shadow: 0 0 15px rgba(245, 158, 11, 0.25); }
+      50% { border-color: rgba(245, 158, 11, 0.2); box-shadow: 0 0 4px rgba(245, 158, 11, 0.05); }
+    }
+    .armed-glow { animation: pulse-border 2s infinite; }
+    @keyframes beam-glow {
+      0%, 100% { border-color: rgba(16, 185, 129, 0.9); box-shadow: 0 0 20px rgba(16, 185, 129, 0.3); }
+      50% { border-color: rgba(16, 185, 129, 0.3); box-shadow: 0 0 6px rgba(16, 185, 129, 0.1); }
+    }
+    .running-glow { animation: beam-glow 1.5s infinite; }
+  </style>
+</head>
+<body class="bg-[#090d16] text-slate-100 min-h-screen flex flex-col antialiased selection:bg-sky-500 selection:text-white">
+
+  <!-- ================= 顶部全局状态栏 ================= -->
+  <header class="h-16 bg-[#0f172a]/95 backdrop-blur-md border-b border-slate-800 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-40">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center text-white font-bold shadow-lg shadow-orange-500/20">
+        <i class="ph ph-crosshair text-xl"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="font-bold tracking-wide text-base text-white">CSNS 大气中子辐照谱仪 (ANIS · BL11) · By-Shutter 自动记录中枢</span>
+          <span id="modeBadge" class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-500/10 text-slate-300 border border-slate-500/30 font-mono">EPICS CA Monitor: 连接中</span>
+        </div>
+        <p class="text-[11px] text-slate-400 hidden sm:block">Atmospheric Neutron Irradiation Spectrometer · Automated Run & Interlock Ledger</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-4">
+      <!-- 靶站打靶功率只读监控 -->
+      <div class="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="text-slate-400">TARGET:BEAM:POWER:</span>
+          <span class="font-mono font-bold text-emerald-400" id="topBeamPower">-- kW</span>
+        </div>
+        <div class="w-px h-4 bg-slate-800"></div>
+        <div class="flex items-center gap-1.5">
+          <span class="text-slate-400">流控模式:</span>
+          <span class="font-mono font-semibold text-sky-400" id="topCtrlStat">--</span>
+        </div>
+      </div>
+
+      <!-- 实时时钟 -->
+      <div class="text-right font-mono text-xs">
+        <div id="liveClock" class="font-semibold text-sky-400 text-sm">--:--:--</div>
+        <div id="liveDate" class="text-slate-400 text-[10px]">YYYY-MM-DD</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= 置顶：Pre-Shutter 即将生效工况横幅 ================= -->
+  <div id="stateBanner" class="bg-slate-900/90 border-b border-slate-800 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-all">
+    <div class="flex items-center gap-3">
+      <span id="stateBadge" class="px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+        正在与后端同步…
+      </span>
+      <span class="text-xs text-slate-300 font-mono" id="bannerSummary">
+        等待 /api/state 实时数据…
+      </span>
+    </div>
+    <div class="text-[11px] font-mono text-slate-400">
+      最近屏蔽门关闭: <span id="lastDoorClosedText" class="text-slate-200">--:--:--</span>
+    </div>
+  </div>
+
+  <!-- ================= 主工作台 ================= -->
+  <main class="flex-1 p-4 lg:p-6 space-y-5 max-w-[1600px] w-full mx-auto">
+
+    <!-- 第一排：左（EPICS 硬件状态机仿真演练台） + 右（粘性配置与流控只读参数） -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- 左侧 7 列：EPICS 门禁与快门状态机仿真控制台 -->
+      <div id="machinePanel" class="lg:col-span-7 bg-[#0e1626] border border-slate-800 rounded-xl p-4 flex flex-col justify-between armed-glow">
+        <div>
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
+            <div class="flex items-center gap-2">
+              <i class="ph ph-cpu text-orange-400 text-lg"></i>
+              <h2 class="font-bold text-sm text-white">EPICS 硬件联锁与流控只读监控（支持现场点击仿真演练）</h2>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="runAutoCycleDemo()" class="px-2.5 py-1 rounded bg-sky-600/20 hover:bg-sky-600/40 text-sky-300 border border-sky-500/40 text-[11px] font-medium flex items-center gap-1 transition-all">
+                <i class="ph ph-play-circle"></i> 一键演示“开门换样➔关门➔开快门打束➔关快门落表”
+              </button>
+            </div>
+          </div>
+
+          <!-- 4 个核心硬件/流控 PV 实时状态卡 -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+            <!-- 1. 屏蔽门 -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-3 flex flex-col justify-between">
+              <div class="flex items-center justify-between text-[11px] text-slate-400">
+                <span>7号位·电动屏蔽门</span>
+                <i class="ph ph-door text-sm text-sky-400"></i>
+              </div>
+              <div class="my-1.5 flex items-center gap-2">
+                <span id="indDoor" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                <span id="txtDoor" class="font-mono font-bold text-sm text-emerald-400">CLOSED (闭锁)</span>
+              </div>
+              <div class="text-[10px] font-mono text-slate-500 truncate" title="EXP_IB1_HC:PPS:ANIS_INDOOR:SW:bi">PV: EXP_IB1_HC:PPS:ANIS_INDOOR:SW:bi</div>
+            </div>
+
+            <!-- 2. 屏风 -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-3 flex flex-col justify-between">
+              <div class="flex items-center justify-between text-[11px] text-slate-400">
+                <span>4号位·安全屏风</span>
+                <i class="ph ph-shield-check text-sm text-sky-400"></i>
+              </div>
+              <div class="my-1.5 flex items-center gap-2">
+                <span id="indWindscreen" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                <span id="txtWindscreen" class="font-mono font-bold text-sm text-emerald-400">OPEN (就绪)</span>
+              </div>
+              <div class="text-[10px] font-mono text-slate-500 truncate" title="EXP_IB1_ANIS:PSC:BPS01:PwrSt:StaStp">PV: EXP_IB1_ANIS:PSC:BPS01:PwrSt:StaStp</div>
+            </div>
+
+            <!-- 3. 中子快门 Shutter -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-3 flex flex-col justify-between">
+              <div class="flex items-center justify-between text-[11px] text-slate-400">
+                <span>5号位·中子快门 (FS)</span>
+                <i class="ph ph-radiation text-sm text-orange-400"></i>
+              </div>
+              <div class="my-1.5 flex items-center gap-2">
+                <span id="indShutter" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+                <span id="txtShutter" class="font-mono font-bold text-sm text-slate-300">CLOSED (停束)</span>
+              </div>
+              <div class="text-[10px] font-mono text-slate-500 truncate" title="EXP_TB_SH:Shtr11:SHTR_ON:SW:bi / SHTRRSH_OFF:SW:bi">PV: EXP_TB_SH:Shtr11:SHTR_ON/RSH_OFF:SW:bi</div>
+            </div>
+
+            <!-- 4. 流控只读 Run 号 -->
+            <div class="bg-slate-950 border border-sky-800/60 rounded-lg p-3 flex flex-col justify-between">
+              <div class="flex items-center justify-between text-[11px] text-sky-400">
+                <span>谱仪流控 Run 号 (只读)</span>
+                <span class="px-1 py-0.2 bg-sky-500/20 text-sky-300 rounded text-[9px] font-mono">READ-ONLY</span>
+              </div>
+              <div class="my-1 flex items-baseline justify-between">
+                <span id="txtDaqRunNo" class="font-mono font-extrabold text-lg text-white">#10488</span>
+                <span id="txtDaqStatus" class="text-[10px] font-mono text-emerald-400">流控在线</span>
+              </div>
+              <div class="text-[10px] font-mono text-slate-500 truncate" title="EXP_IB1_ANIS:SOFT:run_no">PV: EXP_IB1_ANIS:SOFT:run_no</div>
+            </div>
+          </div>
+
+          <!-- 实时辐照跳秒与积分注量监视条 -->
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-orange-400">
+                <i class="ph ph-timer text-2xl"></i>
+              </div>
+              <div>
+                <div class="text-[11px] text-slate-400">当前 Run 实时辐照计时 (Shutter Open Time)</div>
+                <div class="flex items-baseline gap-2">
+                  <span id="liveTimer" class="font-mono text-2xl font-extrabold text-white">00:00.0</span>
+                  <span id="liveTimerNote" class="text-[11px] font-mono text-slate-400">等待快门开启上升沿...</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-6 font-mono">
+              <div>
+                <div class="text-[10px] text-slate-400">本 Run 裂变室实时累计计数 (ΔCounts)</div>
+                <div id="liveFissionCounts" class="text-base font-bold text-amber-400">0 cts</div>
+              </div>
+              <div>
+                <div class="text-[10px] text-slate-400">估算样品处积分快中子注量 (Fluence)</div>
+                <div id="liveFluence" class="text-base font-bold text-emerald-400">0.00 × 10⁷ n/cm²</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- gongkuang1 综合工况串拆解（真实只读 PV: EXP_IB1_ANIS:proton:gongkuang1:ai） -->
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 mb-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div class="flex items-center gap-2">
+                <i class="ph ph-funnel text-sky-400 text-sm"></i>
+                <span class="text-[11px] font-bold text-slate-200">gongkuang1 综合工况串拆解</span>
+                <span class="text-[10px] font-mono text-slate-500">EXP_IB1_ANIS:proton:gongkuang1:ai</span>
+              </div>
+              <span id="gkStatus" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400">等待数据</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono">
+              <div class="bg-slate-900 rounded p-2 border border-slate-800">
+                <div class="text-[10px] text-slate-500">原始编码</div>
+                <div id="gkCode" class="text-sky-300 font-bold truncate">--</div>
+              </div>
+              <div class="bg-slate-900 rounded p-2 border border-slate-800">
+                <div class="text-[10px] text-slate-500">孔道组合</div>
+                <div id="gkChannels" class="text-emerald-300 font-bold">--</div>
+              </div>
+              <div class="bg-slate-900 rounded p-2 border border-slate-800">
+                <div class="text-[10px] text-slate-500">打靶功率</div>
+                <div id="gkPower" class="text-orange-300 font-bold">--</div>
+              </div>
+              <div class="bg-slate-900 rounded p-2 border border-slate-800">
+                <div class="text-[10px] text-slate-500">FC 流控</div>
+                <div id="gkFc" class="text-amber-300 font-bold truncate">--</div>
+              </div>
+              <div class="bg-slate-900 rounded p-2 border border-slate-800">
+                <div class="text-[10px] text-slate-500">TF / M</div>
+                <div id="gkTfM" class="text-slate-200 font-bold truncate">--</div>
+              </div>
+            </div>
+            <div id="gkRaw" class="mt-2 text-[10px] font-mono text-slate-500 break-all">raw: --</div>
+          </div>
+        </div>
+
+        <!-- 底部：本地离线仿真按钮栏（现场真实运行时禁用，避免与硬件状态混淆） -->
+        <div id="simBar" class="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">本地离线仿真</span>
+            <span id="simHint" class="text-slate-400 font-medium">后端不可达时自动启用，仅驱动本地演示数据，与真实 PV 无关</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnSimDoor" onclick="toggleSimDoor()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium transition-all flex items-center gap-1.5">
+              <i class="ph ph-door-open text-amber-400"></i> <span>1. 打开屏蔽门 (进室换样)</span>
+            </button>
+            <button id="btnSimShutter" onclick="toggleSimShutter()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-1.5">
+              <i class="ph ph-key text-white"></i> <span>2. 拧开中子快门 (触发新 Run)</span>
+            </button>
+            <button id="btnSimShort" onclick="simShortPulse()" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-[11px] transition-all" title="模拟未开流控或小于2.5秒的联锁短脉冲">
+              模拟2秒调试短脉冲(防呆测试)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧 5 列：粘性工况配置面板（孔道参数、钨块状态、课题与样品继承） -->
+      <div class="lg:col-span-5 bg-[#0e1626] border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
+            <div class="flex items-center gap-2">
+              <i class="ph ph-sliders text-sky-400 text-lg"></i>
+              <h2 class="font-bold text-sm text-white">孔道参数与钨块粘性配置 (Sticky Config)</h2>
+            </div>
+            <span class="px-2 py-0.5 rounded text-[10px] bg-sky-500/15 text-sky-300 border border-sky-500/30">一次设定 · 连续 Run 自动继承</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 text-xs">
+            <!-- Proposal ID (流控只读优先 + 粘性兜底) -->
+            <div>
+              <label class="block text-slate-400 mb-1 flex items-center justify-between">
+                <span>Proposal ID (课题编号)</span>
+                <span class="text-[10px] text-sky-400 font-mono">流控同步/粘性</span>
+              </label>
+              <input type="text" id="cfgProposal" value="P2026-CEPREI-08" oninput="updateStickyBanner()" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-slate-100 font-mono font-semibold focus:border-sky-500 focus:outline-none">
+            </div>
+
+            <!-- 当前测试样品标识 (屏蔽门开闭自动提示+1) -->
+            <div>
+              <label class="block text-slate-400 mb-1 flex items-center justify-between">
+                <span>当前样品标识 (Sample)</span>
+                <button onclick="incrementSampleCode()" class="text-[10px] text-amber-400 hover:underline font-mono">+1 递增序号</button>
+              </label>
+              <input type="text" id="cfgSample" value="SiC-MOSFET-B04" oninput="updateStickyBanner()" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-amber-300 font-mono font-semibold focus:border-sky-500 focus:outline-none">
+            </div>
+
+            <!-- 中子孔道 & 准直器光阑孔径 -->
+            <div>
+              <label class="block text-slate-400 mb-1">BL11 准直器孔道参数 (Aperture)</label>
+              <select id="cfgAperture" onchange="updateStickyBanner()" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-emerald-300 font-mono font-semibold focus:border-sky-500 focus:outline-none">
+                <option value="5×5 cm²">BL11 · 5×5 cm² (小束斑)</option>
+                <option value="10×10 cm²" selected>BL11 · 10×10 cm² (标准孔径)</option>
+                <option value="15×15 cm²">BL11 · 15×15 cm² (中束斑)</option>
+                <option value="20×20 cm²">BL11 · 20×20 cm² (整机大束斑)</option>
+              </select>
+            </div>
+
+            <!-- 热中子滤片状态 -->
+            <div>
+              <label class="block text-slate-400 mb-1">热中子滤片 (PE + B₄C)</label>
+              <select id="cfgFilter" onchange="updateStickyBanner()" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-sky-300 font-mono font-semibold focus:border-sky-500 focus:outline-none">
+                <option value="无滤片 (全谱白光)">无滤片 (JEDEC 全谱白光)</option>
+                <option value="PE+B₄C 切入" selected>4cm PE + 2cm B₄C (滤除热中子)</option>
+                <option value="仅 2cm B₄C 切入">仅 2cm B₄C 切入</option>
+              </select>
+            </div>
+
+            <!-- 钨块衰减器状态 (重点需求字段) -->
+            <div class="col-span-2">
+              <label class="block text-slate-400 mb-1 flex items-center justify-between">
+                <span>钨块状态 (通量衰减器 Tungsten Block)</span>
+                <span class="text-[10px] text-orange-400 font-mono">快门开启瞬间自动快照锁定</span>
+              </label>
+              <div class="grid grid-cols-4 gap-2" id="tungstenBtnGroup">
+                <button type="button" onclick="selectTungsten('无钨块 (100%通量)')" class="w-btn px-2 py-2 rounded-lg text-[11px] font-mono border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition-all">
+                  无钨块 (全通量)
+                </button>
+                <button type="button" onclick="selectTungsten('3cm W 切入')" class="w-btn px-2 py-2 rounded-lg text-[11px] font-mono border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition-all">
+                  3cm 钨块切入
+                </button>
+                <button type="button" onclick="selectTungsten('5cm W 切入')" class="w-btn px-2 py-2 rounded-lg text-[11px] font-mono border border-orange-500 bg-orange-500/20 text-orange-300 font-bold transition-all">
+                  ✓ 5cm 钨块切入
+                </button>
+                <button type="button" onclick="selectTungsten('10cm W 切入')" class="w-btn px-2 py-2 rounded-lg text-[11px] font-mono border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition-all">
+                  10cm 钨块切入
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 当班值守人员绑定 -->
+        <div class="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between text-xs">
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">当班运行协助:</span>
+            <select id="cfgOperator" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-200 font-medium">
+              <option value="王健威、王征" selected>王健威、王征</option>
+              <option value="叶培钊、钟嘉充">叶培钊、钟嘉充</option>
+              <option value="徐锦鸿、汪静">徐锦鸿、汪静</option>
+              <option value="周科、曾智蓉">周科、曾智蓉</option>
+            </select>
+          </div>
+          <div class="text-[11px] text-slate-400">
+            换样感知: <span id="doorSenseBadge" class="text-emerald-400 font-mono">门闭锁已核验</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+      <!-- 第二排：By-Shutter 自动生成的 Run 实验记录总表 -->
+    <div class="bg-[#0e1626] border border-slate-800 rounded-xl p-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800 mb-3">
+        <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2">
+            <i class="ph ph-table text-emerald-400 text-lg"></i>
+            <h3 class="font-bold text-sm text-white">ANIS (BL11) By-Shutter 自动采集实验记录台账</h3>
+          </div>
+          <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-900 text-slate-300 border border-slate-700">
+            今日有效 Run: <strong id="statValidRuns" class="text-emerald-400">4</strong> 条 | 累计辐照时长: <strong id="statTotalSec" class="text-sky-400">795.0</strong> s
+          </span>
+        </div>
+
+        <!-- 筛选与一键导出工具组 -->
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <label class="flex items-center gap-1.5 text-slate-400 cursor-pointer mr-2">
+            <input type="checkbox" id="chkHideDebug" onchange="renderRunTable()" class="rounded bg-slate-900 border-slate-700 text-sky-500">
+            <span>隐藏“调试/未启流控”短脉冲</span>
+          </label>
+          <button onclick="exportAnisCsv()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium flex items-center gap-1.5 transition-all">
+            <i class="ph ph-file-csv text-sm"></i> 导出实验台账 (Excel/CSV)
+          </button>
+          <a href="/api/export/log" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-700/40 font-medium flex items-center gap-1.5 transition-all">
+            <i class="ph ph-download-simple text-sm"></i> 导出审计 .log
+          </a>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 pb-3 mb-2 text-xs">
+        <span class="text-slate-500 font-mono text-[10px]">台账分类:</span>
+        <button data-run-filter="" onclick="setRunFilter(this)" class="run-filter px-2 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[11px] font-mono">全部</button>
+        <button data-run-filter="SHUTTER" onclick="setRunFilter(this)" class="run-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">SHUTTER</button>
+        <button data-run-filter="DOOR" onclick="setRunFilter(this)" class="run-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">DOOR</button>
+        <button data-run-filter="DAQ" onclick="setRunFilter(this)" class="run-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">DAQ</button>
+        <button data-run-filter="CONFIG" onclick="setRunFilter(this)" class="run-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">CONFIG</button>
+        <button data-run-filter="INTERLOCK" onclick="setRunFilter(this)" class="run-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">INTERLOCK</button>
+      </div>
+
+      <!-- 表格主体 -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs border-collapse">
+          <thead>
+            <tr class="bg-slate-900/90 text-slate-300 font-mono text-[11px] border-b border-slate-800">
+              <th class="py-2.5 px-3">Run号 (流控只读)</th>
+              <th class="py-2.5 px-3">Proposal ID</th>
+              <th class="py-2.5 px-3">样品标识</th>
+              <th class="py-2.5 px-3">中子孔道 & 孔道参数</th>
+              <th class="py-2.5 px-3">钨块状态</th>
+              <th class="py-2.5 px-3">屏蔽门关闭</th>
+              <th class="py-2.5 px-3">Shutter开启 (t₀)</th>
+              <th class="py-2.5 px-3">Shutter关闭 (t₁)</th>
+              <th class="py-2.5 px-3 text-right">时长(s)</th>
+              <th class="py-2.5 px-3 text-right">积分注量 (n/cm²)</th>
+              <th class="py-2.5 px-3">分类/状态</th>
+              <th class="py-2.5 px-3">值班/客户确认</th>
+            </tr>
+          </thead>
+          <tbody id="runTableBody" class="divide-y divide-slate-800/70 font-mono">
+            <!-- JS 渲染 -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 第三排：底部审计日志面板 -->
+    <div class="bg-[#0e1626] border border-slate-800 rounded-xl p-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800 mb-3">
+        <div class="flex items-center gap-2">
+          <i class="ph ph-scroll text-sky-400 text-lg"></i>
+          <h3 class="font-bold text-sm text-white">审计日志（毫秒级时间戳 · 只读 PV 事件）</h3>
+          <span id="logCount" class="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-900 text-slate-400 border border-slate-700">0 条</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button data-log-filter="" onclick="setLogFilter(this)" class="log-filter px-2 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[11px] font-mono">全部</button>
+          <button data-log-filter="SHUTTER" onclick="setLogFilter(this)" class="log-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">SHUTTER</button>
+          <button data-log-filter="DOOR" onclick="setLogFilter(this)" class="log-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">DOOR</button>
+          <button data-log-filter="DAQ" onclick="setLogFilter(this)" class="log-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">DAQ</button>
+          <button data-log-filter="CONFIG" onclick="setLogFilter(this)" class="log-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">CONFIG</button>
+          <button data-log-filter="INTERLOCK" onclick="setLogFilter(this)" class="log-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white">INTERLOCK</button>
+          <a href="/api/export/log" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-700/40 font-medium flex items-center gap-1.5 transition-all">
+            <i class="ph ph-download-simple text-sm"></i> 导出审计 .log
+          </a>
+        </div>
+      </div>
+      <div class="max-h-72 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/70">
+        <table class="w-full text-left text-[11px] border-collapse font-mono">
+          <thead class="sticky top-0 bg-slate-900/95 text-slate-400">
+            <tr>
+              <th class="py-2 px-3">时间 (ms)</th>
+              <th class="py-2 px-3">事件</th>
+              <th class="py-2 px-3">PV</th>
+              <th class="py-2 px-3">值</th>
+              <th class="py-2 px-3">详情</th>
+              <th class="py-2 px-3">Run</th>
+            </tr>
+          </thead>
+          <tbody id="logBody" class="divide-y divide-slate-800/70 text-slate-300">
+            <tr><td colspan="6" class="py-4 px-3 text-center text-slate-500">暂无日志</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- 换样感知轻量弹窗提示 -->
+  <div id="doorModal" class="fixed bottom-6 left-6 z-50 hidden bg-slate-900 border border-amber-500/60 text-white p-4 rounded-xl shadow-2xl max-w-sm animate-bounce">
+    <div class="flex items-start justify-between gap-3">
+      <div class="flex items-center gap-2 text-amber-400 font-bold text-xs">
+        <i class="ph ph-bell-ringing text-lg"></i>
+        <span>检测到屏蔽门经历一次【开 ➔ 关】换样循环</span>
+      </div>
+      <button onclick="closeDoorModal()" class="text-slate-400 hover:text-white"><i class="ph ph-x"></i></button>
+    </div>
+    <p class="text-[11px] text-slate-300 mt-1.5">是否已更换新样品？系统已为您预备将样品编号递增为 <strong id="nextSamplePreview" class="text-amber-300 font-mono">SiC-MOSFET-B05</strong>：</p>
+    <div class="mt-3 flex justify-end gap-2 text-xs">
+      <button onclick="closeDoorModal()" class="px-2.5 py-1 rounded bg-slate-800 text-slate-300 hover:bg-slate-700">未换样，沿用原编号</button>
+      <button onclick="confirmSampleIncrement()" class="px-3 py-1 rounded bg-amber-600 text-white font-semibold hover:bg-amber-500">确认递增样品号 (+1)</button>
+    </div>
+  </div>
+
+  <!-- Toast 通知 -->
+  <div id="toast" class="fixed bottom-6 right-6 z-50 hidden bg-slate-900 border border-emerald-500/50 text-white text-xs px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2">
+    <i class="ph ph-check-circle text-emerald-400 text-lg"></i>
+    <span id="toastMsg">操作已执行</span>
+  </div>
+
+  <!-- ================= JAVASCRIPT 逻辑 ================= -->
+  <script>
+    // ================= 双模式：现场只读(live) / 本地离线仿真(offline) =================
+    const POLL_MS = 500;
+    let state = {
+      doorOpen: false,
+      shutterOpen: false,
+      daqRunNo: null,
+      tungsten: "5cm W 切入",
+      lastDoorClosedAt: "--:--:--",
+      activeSession: null,
+      timerInterval: null
+    };
+
+    let MODE = "offline";          // live | offline
+    let runFilter = "";
+    let logFilter = "";
+    let liveState = null;
+    let lastLiveDoor = null;
+    let pollsInFlight = false;
+
+    // 仅离线演示使用的本地台账
+    let runRecords = [];
+
+    const $ = (id) => document.getElementById(id);
+
+    window.onload = function () {
+      initClock();
+      updateStickyBanner();
+      renderRunTable();
+      setMode("offline", "后端未连接，本地离线仿真模式");
+      pollState();
+      setInterval(pollState, POLL_MS);
+    };
+
+    function initClock() {
+      const tick = () => {
+        const now = new Date();
+        $('liveClock').innerText = now.toTimeString().split(' ')[0];
+        $('liveDate').innerText = now.toISOString().split('T')[0];
+      };
+      setInterval(tick, 1000);
+      tick();
+    }
+
+    function setMode(mode, reason) {
+      const changed = MODE !== mode;
+      MODE = mode;
+      const badge = $('modeBadge');
+      const simBar = $('simBar');
+      const simHint = $('simHint');
+      const buttons = [$('btnSimDoor'), $('btnSimShutter'), $('btnSimShort')];
+      if (mode === 'live') {
+        badge.className = "px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-mono";
+        badge.innerText = (liveState && liveState.pv_total != null)
+          ? `EPICS CA Monitor: ${liveState.pv_connected}/${liveState.pv_total} PV (现场只读)`
+          : "EPICS CA Monitor: 现场只读";
+        simBar.classList.add('opacity-60');
+        simHint.innerText = "现场只读运行中：仿真按钮已禁用，下方数据全部来自真实 PV";
+        buttons.forEach(btn => { if (btn) { btn.disabled = true; btn.classList.add('opacity-40', 'cursor-not-allowed'); } });
+      } else {
+        badge.className = "px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30 font-mono";
+        badge.innerText = "本地离线仿真 (后端不可达)";
+        simBar.classList.remove('opacity-60');
+        simHint.innerText = "后端不可达，" + (reason || "已自动降级为本地离线演示数据") + "；与真实 PV 无关";
+        buttons.forEach(btn => { if (btn) { btn.disabled = false; btn.classList.remove('opacity-40', 'cursor-not-allowed'); } });
+      }
+      if (changed) {
+        const count = $('simHint');
+        if (count) count.title = reason || "";
+      }
+    }
+
+    async function pollState() {
+      if (pollsInFlight) return;
+      pollsInFlight = true;
+      try {
+        const resp = await fetch('/api/state', { cache: 'no-store' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        liveState = await resp.json();
+        applyLiveState(liveState);
+        setMode('live');
+        await Promise.all([loadRuns(), loadLogs()]);
+      } catch (err) {
+        setMode('offline', '无法访问 /api/state');
+        if (!state.timerInterval && state.activeSession) {
+          startOfflineTimer();
+        }
+      } finally {
+        pollsInFlight = false;
+      }
+    }
+
+    function applyLiveState(d) {
+      const phase = d.phase || '闭锁待命';
+      const doorOpen = d.door === 0;
+      state.doorOpen = doorOpen;
+      state.shutterOpen = !!d.shutter_open;
+      state.daqRunNo = d.run_no_live != null ? d.run_no_live : d.run_no;
+
+      if (!doorOpen && lastLiveDoor === true) {
+        const stamp = new Date();
+        state.lastDoorClosedAt = stamp.toTimeString().split(' ')[0];
+      }
+      lastLiveDoor = doorOpen;
+
+      renderPhase(phase, d);
+      renderPvCards(d, doorOpen);
+      renderGongkuang(d.gongkuang);
+      renderLiveMeters(d);
+
+      if (d.pending_sample_no) {
+        $('cfgSample').value = d.pending_sample_no;
+      }
+      if (d.proposal_id) $('cfgProposal').value = d.proposal_id;
+      updateStickyBanner();
+    }
+
+    function renderPhase(phase, d) {
+      const badge = $('stateBadge');
+      const pulse = '<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>';
+      if (phase === '换样中') {
+        badge.className = "px-2.5 py-1 rounded text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center gap-1.5";
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span> 【状态 1：散射室开门换样中】快门硬件闭锁';
+        $('machinePanel').classList.remove('armed-glow', 'running-glow');
+        $('doorSenseBadge').innerText = "散射室开门中...";
+        $('doorSenseBadge').className = "text-rose-400 font-mono";
+      } else if (phase === '出束辐照中') {
+        badge.className = "px-2.5 py-1 rounded text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5";
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> 【状态 3：出束辐照中 RUNNING】Shutter t0 已锁定';
+        $('machinePanel').classList.remove('armed-glow');
+        $('machinePanel').classList.add('running-glow');
+        $('doorSenseBadge').innerText = "屏蔽门已关闭 · 出束中";
+        $('doorSenseBadge').className = "text-emerald-400 font-mono";
+      } else {
+        badge.className = "px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1.5";
+        badge.innerHTML = pulse + ' 【状态 2：闭锁待命 ARMED】等待拧开 5 号位中子快门';
+        $('machinePanel').classList.remove('running-glow');
+        $('machinePanel').classList.add('armed-glow');
+        $('doorSenseBadge').innerText = "门闭锁已核验";
+        $('doorSenseBadge').className = "text-emerald-400 font-mono";
+      }
+      $('lastDoorClosedText').innerText = state.lastDoorClosedAt;
+      const runText = d.run_no != null ? ('#' + d.run_no) : '#--';
+      $('bannerSummary').innerHTML = `
+        当前 Run <strong class="text-sky-400">${runText}</strong> |
+        课题: <strong class="text-white">${escapeHtml(d.proposal_id || '--')}</strong> |
+        样品: <strong class="text-amber-300">${escapeHtml(d.exp_desc || d.pending_sample_no || '--')}</strong> |
+        束斑: <strong class="text-emerald-300">${escapeHtml(d.beamsize || '--')}</strong> |
+        阶段: <strong class="text-sky-300">${escapeHtml(phase)}</strong>
+      `;
+    }
+
+    function renderPvCards(d, doorOpen) {
+      const indDoor = $('indDoor');
+      const txtDoor = $('txtDoor');
+      indDoor.className = doorOpen ? "w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" : "w-2.5 h-2.5 rounded-full bg-emerald-400";
+      txtDoor.className = doorOpen ? "font-mono font-bold text-sm text-rose-400" : "font-mono font-bold text-sm text-emerald-400";
+      txtDoor.innerText = doorOpen ? "OPEN (换样中)" : "CLOSED (闭锁)";
+
+      const magnet = d.magnet;
+      const txtMagnet = $('txtWindscreen');
+      if (magnet != null) {
+        txtMagnet.innerText = (magnet === 1) ? "ON (磁铁就绪)" : "OFF";
+        txtMagnet.className = magnet === 1 ? "font-mono font-bold text-sm text-emerald-400" : "font-mono font-bold text-sm text-rose-400";
+        $('indWindscreen').className = magnet === 1 ? "w-2.5 h-2.5 rounded-full bg-emerald-400" : "w-2.5 h-2.5 rounded-full bg-rose-500";
+      }
+
+      const shutter = !!d.shutter_open;
+      $('indShutter').className = shutter ? "w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" : "w-2.5 h-2.5 rounded-full bg-slate-500";
+      $('txtShutter').className = shutter ? "font-mono font-bold text-sm text-emerald-400" : "font-mono font-bold text-sm text-slate-300";
+      $('txtShutter').innerText = shutter ? "OPEN (出束中)" : "CLOSED (停束)";
+
+      $('btnSimShutter') && ($('btnSimShutter').innerHTML = shutter
+        ? '<i class="ph ph-key text-white"></i> <span>2. 拧开中子快门 (触发新 Run)</span>'
+        : '<i class="ph ph-key text-white"></i> <span>2. 拧开中子快门 (触发新 Run)</span>');
+
+      $('txtDaqRunNo').innerText = d.run_no_live != null ? '#' + d.run_no_live : '#--';
+      $('txtDaqStatus').innerText = d.ctrl_stat || (d.run_no_live != null ? '流控在线' : '流控离线');
+
+      $('topBeamPower').innerText = d.power_kw != null ? (Number(d.power_kw).toFixed(2) + ' kW') : '-- kW';
+      $('topCtrlStat').innerText = d.ctrl_stat || '--';
+    }
+
+    function renderGongkuang(gk) {
+      if (!gk) {
+        $('gkStatus').innerText = '无数据';
+        $('gkStatus').className = "px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-500";
+        return;
+      }
+      $('gkStatus').innerText = gk.ok ? '解析正常' : ('降级: ' + (gk.error || '格式异常'));
+      $('gkStatus').className = gk.ok
+        ? "px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+        : "px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30";
+      $('gkCode').innerText = gk.code || '--';
+      $('gkChannels').innerText = gk.channel_combo || '--';
+      $('gkPower').innerText = gk.power_kw != null ? (gk.power_kw + ' kW') : '--';
+      $('gkFc').innerText = gk.fc || '--';
+      $('gkTfM').innerText = (gk.tf || '--') + ' / ' + (gk.magnet || '--');
+      $('gkRaw').innerText = 'raw: ' + (gk.raw || '--');
+    }
+
+    function renderLiveMeters(d) {
+      const elapsed = Number(d.elapsed_s || 0);
+      $('liveTimer').innerText = formatTimer(elapsed);
+      if (d.phase === '出束辐照中') {
+        $('liveTimerNote').innerText = 't₀ 后累计计时（现场只读）';
+      } else if (elapsed > 0) {
+        $('liveTimerNote').innerText = '上一轮 Run 耗时 ' + elapsed.toFixed(1) + ' s';
+      } else {
+        $('liveTimerNote').innerText = '等待快门开启上升沿...';
+      }
+      $('liveFissionCounts').innerText = d.fission != null ? (Number(d.fission).toFixed(2) + ' cts') : '--';
+      const fluence = d.fluence_total != null ? Number(d.fluence_total) : null;
+      $('liveFluence').innerText = fluence != null ? (fluence.toFixed(2) + ' ×10⁷ n/cm²') : '--';
+    }
+
+    function formatTimer(sec) {
+      const mins = String(Math.floor(sec / 60)).padStart(2, '0');
+      const secs = (sec % 60).toFixed(1).padStart(4, '0');
+      return `${mins}:${secs}`;
+    }
+
+    function escapeHtml(text) {
+      return String(text == null ? '' : text).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function msToTime(ms) {
+      if (ms == null) return '--';
+      const d = new Date(Number(ms));
+      return d.toTimeString().split(' ')[0] + '.' + String(Number(ms) % 1000).padStart(3, '0');
+    }
+
+    async function loadRuns() {
+      const url = '/api/runs?limit=200' + (runFilter ? ('&category=' + encodeURIComponent(runFilter)) : '');
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderRunRows(data.items || []);
+    }
+
+    async function loadLogs() {
+      const url = '/api/logs?limit=200' + (logFilter ? ('&category=' + encodeURIComponent(logFilter)) : '');
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderLogRows(data.items || []);
+    }
+
+    function renderRunRows(items) {
+      const tbody = $('runTableBody');
+      const hideDebug = $('chkHideDebug').checked;
+      tbody.innerHTML = '';
+      let validCount = 0, totalSec = 0;
+
+      items.forEach((r) => {
+        const isDebug = r.classification && r.classification !== '正式实验';
+        if (r.classification === '正式实验') {
+          validCount++;
+          totalSec += Number(r.duration_s || 0);
+        }
+        if (hideDebug && isDebug) return;
+        const tr = document.createElement('tr');
+        tr.className = isDebug ? "bg-slate-900/30 text-slate-500 hover:bg-slate-800/30 transition-colors"
+                               : "hover:bg-slate-800/50 text-slate-200 transition-colors";
+        const fluence = r.fluence_delta != null ? Number(r.fluence_delta).toFixed(2) : '--';
+        tr.innerHTML = `
+          <td class="py-2.5 px-3 font-bold ${isDebug ? 'text-slate-500' : 'text-sky-400'}">#${r.run_no != null ? r.run_no : '--'}</td>
+          <td class="py-2.5 px-3">${escapeHtml(r.proposal_id || '--')}</td>
+          <td class="py-2.5 px-3 ${isDebug ? 'text-slate-500' : 'text-amber-300 font-semibold'}">${escapeHtml(r.sample_no || '--')}</td>
+          <td class="py-2.5 px-3">
+            <div>BL11 (ANIS) · <span class="text-emerald-300">${escapeHtml(r.channels || '--')}</span></div>
+            <div class="text-[10px] text-slate-400">${escapeHtml(r.code || '')} · 束斑 ${escapeHtml(r.beamsize || '--')}</div>
+          </td>
+          <td class="py-2.5 px-3">
+            <span class="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300">${escapeHtml(r.magnet || '--')}</span>
+          </td>
+          <td class="py-2.5 px-3 text-slate-400">${msToTime(r.door_close_ms)}</td>
+          <td class="py-2.5 px-3 text-emerald-400">${msToTime(r.t0_ms)}</td>
+          <td class="py-2.5 px-3 text-sky-300">${msToTime(r.t1_ms)}</td>
+          <td class="py-2.5 px-3 text-right font-bold">${r.duration_s != null ? Number(r.duration_s).toFixed(1) : '--'}</td>
+          <td class="py-2.5 px-3 text-right ${isDebug ? 'text-slate-500' : 'text-emerald-400'}">${fluence}</td>
+          <td class="py-2.5 px-3">
+            <span class="px-2 py-0.5 rounded text-[10px] font-sans font-semibold ${isDebug ? 'bg-slate-800 text-slate-400' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}">
+              ${escapeHtml(r.classification || r.status || '--')}
+            </span>
+          </td>
+          <td class="py-2.5 px-3 font-sans">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] text-slate-400">${escapeHtml(r.confirmed_by || '--')}</span>
+              <button onclick="confirmRun(${r.id})" class="px-2 py-0.5 rounded text-[10px] font-semibold transition-all ${r.confirmed ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-400 hover:text-white'}">
+                ${r.confirmed ? '✓ 已核签' : '点击核签'}
+              </button>
+            </div>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="12" class="py-4 px-3 text-center text-slate-500">暂无 Run 记录（等待开门/快门事件）</td></tr>';
+      }
+      $('statValidRuns').innerText = validCount;
+      $('statTotalSec').innerText = totalSec.toFixed(1);
+    }
+
+    function renderLogRows(items) {
+      const tbody = $('logBody');
+      $('logCount').innerText = items.length + ' 条';
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-4 px-3 text-center text-slate-500">暂无日志</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map((row) => `
+        <tr class="hover:bg-slate-900/60">
+          <td class="py-1.5 px-3 text-slate-500 whitespace-nowrap">${escapeHtml(row.time_text || row.ts_ms || '--')}</td>
+          <td class="py-1.5 px-3 text-sky-300 whitespace-nowrap">${escapeHtml(row.event || '--')}</td>
+          <td class="py-1.5 px-3 text-slate-400 truncate max-w-[220px]" title="${escapeHtml(row.pv || '')}">${escapeHtml(row.pv || '--')}</td>
+          <td class="py-1.5 px-3 text-amber-300">${escapeHtml(row.value || '--')}</td>
+          <td class="py-1.5 px-3 text-slate-400 truncate max-w-[320px]" title="${escapeHtml(row.detail || '')}">${escapeHtml(row.detail || '')}</td>
+          <td class="py-1.5 px-3 text-emerald-400">${row.run_id != null ? '#' + row.run_id : '--'}</td>
+        </tr>
+      `).join('');
+    }
+
+    function setRunFilter(btn) {
+      runFilter = btn.dataset.runFilter || '';
+      document.querySelectorAll('.run-filter').forEach((el) => {
+        if (el === btn) {
+          el.className = "run-filter px-2 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[11px] font-mono";
+        } else {
+          el.className = "run-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white";
+        }
+      });
+      if (MODE === 'live') loadRuns();
+    }
+
+    function setLogFilter(btn) {
+      logFilter = btn.dataset.logFilter || '';
+      document.querySelectorAll('.log-filter').forEach((el) => {
+        if (el === btn) {
+          el.className = "log-filter px-2 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[11px] font-mono";
+        } else {
+          el.className = "log-filter px-2 py-1 rounded bg-slate-900 text-slate-400 border border-slate-700 text-[11px] font-mono hover:text-white";
+        }
+      });
+      if (MODE === 'live') loadLogs();
+    }
+
+    async function confirmRun(id) {
+      if (MODE !== 'live') { showToast('离线模式下不写数据库'); return; }
+      try {
+        const resp = await fetch('/api/runs/' + id + '/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirmed: true, operator: $('cfgOperator').value })
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        showToast('Run #' + id + ' 核签状态已更新');
+        await loadRuns();
+      } catch (err) {
+        showToast('核签失败：' + err.message);
+      }
+    }
+
+    // ============ 配置面板（写入本地 SQLite，绝不写 PV） ============
+    let settingsTimer = null;
+    function queueSettingsSync() {
+      if (MODE !== 'live') return;
+      clearTimeout(settingsTimer);
+      settingsTimer = setTimeout(async () => {
+        try {
+          await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sample_no: $('cfgSample').value,
+              proposal_id: $('cfgProposal').value,
+              operator: $('cfgOperator').value
+            })
+          });
+          showToast('本地设置已保存（仅写 SQLite，未写 PV）');
+        } catch (err) {
+          showToast('本地设置保存失败：' + err.message);
+        }
+      }, 600);
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+      ['cfgSample', 'cfgProposal'].forEach((id) => {
+        const el = $(id); if (el) el.addEventListener('change', queueSettingsSync);
+      });
+      const op = $('cfgOperator'); if (op) op.addEventListener('change', queueSettingsSync);
+    });
+
+    async function incrementSampleCode() {
+      if (MODE === 'live') {
+        try {
+          const resp = await fetch('/api/sample/increment', { method: 'POST' });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          $('cfgSample').value = data.sample_no;
+          updateStickyBanner();
+          showToast('待出束样品编号已递增为 ' + data.sample_no + '（本地 SQLite）');
+          return;
+        } catch (err) {
+          showToast('递增失败：' + err.message);
+          return;
+        }
+      }
+      const input = $('cfgSample');
+      input.value = getNextSampleCode(input.value);
+      updateStickyBanner();
+      showToast(`样品标识已递增为 ${input.value}（离线演示）`);
+    }
+
+    function getNextSampleCode(current) {
+      return String(current).replace(/(\d+)$/, (match) => {
+        const num = parseInt(match, 10) + 1;
+        return String(num).padStart(match.length, '0');
+      });
+    }
+
+    function confirmSampleIncrement() {
+      incrementSampleCode();
+      closeDoorModal();
+    }
+
+    function closeDoorModal() {
+      $('doorModal').classList.add('hidden');
+    }
+
+    function selectTungsten(val) {
+      state.tungsten = val;
+      document.querySelectorAll('#tungstenBtnGroup .w-btn').forEach((b) => {
+        if (b.innerText.includes(val.split(' ')[0])) {
+          b.className = "w-btn px-2 py-2 rounded-lg text-[11px] font-mono border border-orange-500 bg-orange-500/20 text-orange-300 font-bold transition-all";
+          b.innerText = "✓ " + val;
+        } else {
+          const rawText = b.innerText.replace('✓ ', '');
+          b.className = "w-btn px-2 py-2 rounded-lg text-[11px] font-mono border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition-all";
+          b.innerText = rawText;
+        }
+      });
+      updateStickyBanner();
+    }
+
+    function updateStickyBanner() {
+      if (MODE === 'live' && liveState) return;   // 现场模式横幅由真实数据驱动
+      const prop = $('cfgProposal').value;
+      const sample = $('cfgSample').value;
+      const aperture = $('cfgAperture').value;
+      const filter = $('cfgFilter').value;
+      const nextRun = state.shutterOpen ? state.daqRunNo : (Number(state.daqRunNo || 10488) + 1);
+      $('bannerSummary').innerHTML = `
+        即将绑定流控 Run <strong class="text-sky-400">#${nextRun}</strong> |
+        课题: <strong class="text-white">${escapeHtml(prop)}</strong> |
+        样品: <strong class="text-amber-300">${escapeHtml(sample)}</strong> |
+        孔道: <strong class="text-emerald-300">BL11 (${escapeHtml(aperture)})</strong> |
+        滤片: <strong class="text-emerald-300">${escapeHtml(filter)}</strong> |
+        钨块: <strong class="text-orange-300">${escapeHtml(state.tungsten)}</strong>
+      `;
+    }
+
+    // ============ 离线仿真（仅本地，不触碰真实 PV） ============
+    function toggleSimDoor() {
+      if (MODE === 'live') { showToast('现场只读模式：仿真按钮已禁用'); return; }
+      if (state.shutterOpen) {
+        alert("安全联锁拦截：中子快门 (Shutter) 处于开启状态，严禁打开屏蔽门！");
+        return;
+      }
+      state.doorOpen = !state.doorOpen;
+      const indDoor = $('indDoor');
+      const txtDoor = $('txtDoor');
+      const btnDoor = $('btnSimDoor');
+      const stateBadge = $('stateBadge');
+      const panel = $('machinePanel');
+
+      if (state.doorOpen) {
+        indDoor.className = "w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping";
+        txtDoor.className = "font-mono font-bold text-sm text-rose-400";
+        txtDoor.innerText = "OPEN (换样中)";
+        btnDoor.innerHTML = `<i class="ph ph-door text-emerald-400"></i> <span>1. 关闭屏蔽门 (清场销卡)</span>`;
+        stateBadge.className = "px-2.5 py-1 rounded text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center gap-1.5";
+        stateBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span> 【离线仿真·状态 1：开门换样中】快门硬件闭锁`;
+        panel.classList.remove('armed-glow', 'running-glow');
+        $('doorSenseBadge').innerText = "散射室开门中（仿真）...";
+        $('doorSenseBadge').className = "text-rose-400 font-mono";
+      } else {
+        const nowStr = new Date().toTimeString().split(' ')[0];
+        state.lastDoorClosedAt = nowStr;
+        $('lastDoorClosedText').innerText = nowStr;
+        indDoor.className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+        txtDoor.className = "font-mono font-bold text-sm text-emerald-400";
+        txtDoor.innerText = "CLOSED (闭锁)";
+        btnDoor.innerHTML = `<i class="ph ph-door-open text-amber-400"></i> <span>1. 打开屏蔽门 (进室换样)</span>`;
+        stateBadge.className = "px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1.5";
+        stateBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> 【离线仿真·状态 2：闭锁待命】`;
+        panel.classList.add('armed-glow');
+        $('doorSenseBadge').innerText = `已于 ${nowStr} 关门闭锁（仿真）`;
+        $('doorSenseBadge').className = "text-emerald-400 font-mono";
+
+        const nextCode = getNextSampleCode($('cfgSample').value);
+        $('nextSamplePreview').innerText = nextCode;
+        $('doorModal').classList.remove('hidden');
+      }
+    }
+
+    function toggleSimShutter(isDebugShort = false) {
+      if (MODE === 'live') { showToast('现场只读模式：仿真按钮已禁用'); return; }
+      if (state.doorOpen) {
+        alert("PPS 联锁禁止：散射室屏蔽门未关闭，无法开启中子快门！");
+        return;
+      }
+      if (!state.shutterOpen) {
+        state.shutterOpen = true;
+        const now = new Date();
+        const t0Str = now.toTimeString().split(' ')[0];
+        state.activeSession = {
+          t0Epoch: now.getTime(),
+          proposalId: $('cfgProposal').value,
+          sample: $('cfgSample').value,
+          aperture: $('cfgAperture').value,
+          filter: $('cfgFilter').value,
+          tungsten: state.tungsten,
+          doorClosedAt: state.lastDoorClosedAt,
+          shutterOpenAt: t0Str,
+          operator: $('cfgOperator').value,
+          isDebugShort: !!isDebugShort,
+          fluenceStart: 0
+        };
+        $('indShutter').className = "w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse";
+        $('txtShutter').className = "font-mono font-bold text-sm text-emerald-400";
+        $('txtShutter').innerText = "OPEN (出束中)";
+        $('txtDaqStatus').innerText = "离线仿真采集中";
+        $('machinePanel').classList.remove('armed-glow');
+        $('machinePanel').classList.add('running-glow');
+        $('btnSimShutter').innerHTML = `<i class="ph ph-key text-white"></i> <span>2. 关闭中子快门 (归档 Run)</span>`;
+        startOfflineTimer();
+      } else {
+        state.shutterOpen = false;
+        clearInterval(state.timerInterval);
+        state.timerInterval = null;
+        const now = new Date();
+        const t1Str = now.toTimeString().split(' ')[0];
+        const durationSec = Math.max(0.5, Number(((now.getTime() - state.activeSession.t0Epoch) / 1000).toFixed(1)));
+        const rateFactor = state.activeSession.tungsten.includes('无钨块') ? 3.0 : 1.2;
+        const fluenceStr = `${(durationSec * 1.2 * rateFactor).toFixed(2)} × 10⁷`;
+        const isDebug = state.activeSession.isDebugShort || durationSec < 2.5;
+        const recordType = isDebug ? "调试/未启流控" : "正式实验";
+        runRecords.unshift({
+          id: null,
+          runNo: state.daqRunNo,
+          proposalId: state.activeSession.proposalId,
+          sample: state.activeSession.sample,
+          channel: "BL11 (ANIS)",
+          aperture: state.activeSession.aperture,
+          filter: state.activeSession.filter,
+          tungsten: state.activeSession.tungsten,
+          doorClosedAt: state.activeSession.doorClosedAt,
+          shutterOpenAt: state.activeSession.shutterOpenAt,
+          shutterCloseAt: t1Str,
+          durationSec: durationSec,
+          fluence: fluenceStr,
+          recordType: recordType,
+          operator: state.activeSession.operator,
+          confirmed: false
+        });
+        state.activeSession = null;
+
+        $('indShutter').className = "w-2.5 h-2.5 rounded-full bg-slate-500";
+        $('txtShutter').className = "font-mono font-bold text-sm text-slate-300";
+        $('txtShutter').innerText = "CLOSED (停束)";
+        $('txtDaqStatus').innerText = "流控在线";
+        $('btnSimShutter').innerHTML = `<i class="ph ph-key text-white"></i> <span>2. 拧开中子快门 (触发新 Run)</span>`;
+        $('machinePanel').classList.remove('running-glow');
+        $('machinePanel').classList.add('armed-glow');
+        $('liveTimerNote').innerText = `离线仿真：上一轮 Run 耗时 ${durationSec}s`;
+        renderOfflineTable();
+        showToast(`离线仿真 Run (${recordType}, ${durationSec}s) 已生成`);
+      }
+    }
+
+    function startOfflineTimer() {
+      clearInterval(state.timerInterval);
+      state.timerInterval = setInterval(() => {
+        if (!state.activeSession) return;
+        const elapsed = (Date.now() - state.activeSession.t0Epoch) / 1000;
+        $('liveTimer').innerText = formatTimer(elapsed);
+        $('liveTimerNote').innerText = '离线仿真计时中（非真实 PV）';
+        const rate = state.activeSession.tungsten.includes('无钨块') ? 3.0 : 1.2;
+        $('liveFissionCounts').innerText = Math.floor(elapsed * 1450 * rate).toLocaleString() + ' cts';
+        $('liveFluence').innerText = (elapsed * 1.2 * rate).toFixed(2) + ' ×10⁷ n/cm²';
+      }, 100);
+    }
+
+    function simShortPulse() {
+      if (MODE === 'live') { showToast('现场只读模式：仿真按钮已禁用'); return; }
+      if (state.shutterOpen || state.doorOpen) return;
+      toggleSimShutter(true);
+      setTimeout(() => { if (state.shutterOpen) toggleSimShutter(true); }, 1800);
+    }
+
+    function runAutoCycleDemo() {
+      if (MODE === 'live') { showToast('现场只读模式：仿真按钮已禁用'); return; }
+      if (state.shutterOpen) return;
+      showToast("离线仿真：开门 ➔ 关门递增样品 ➔ 开快门 4 秒 ➔ 关快门落表");
+      if (!state.doorOpen) toggleSimDoor();
+      setTimeout(() => {
+        toggleSimDoor();
+        setTimeout(() => {
+          confirmSampleIncrement();
+          toggleSimShutter(false);
+          setTimeout(() => { if (state.shutterOpen) toggleSimShutter(false); }, 4000);
+        }, 900);
+      }, 1000);
+    }
+
+    function renderOfflineTable() {
+      const tbody = $('runTableBody');
+      tbody.innerHTML = '';
+      let validCount = 0, totalSec = 0;
+      runRecords.forEach((r, idx) => {
+        const isDebug = r.recordType !== '正式实验';
+        if (!isDebug) { validCount++; totalSec += r.durationSec; }
+        const tr = document.createElement('tr');
+        tr.className = isDebug ? "bg-slate-900/30 text-slate-500" : "text-slate-200";
+        tr.innerHTML = `
+          <td class="py-2.5 px-3 font-bold ${isDebug ? 'text-slate-500' : 'text-sky-400'}">#${r.runNo}</td>
+          <td class="py-2.5 px-3">${r.proposalId}</td>
+          <td class="py-2.5 px-3">${r.sample}</td>
+          <td class="py-2.5 px-3">${r.channel} · ${r.aperture}<div class="text-[10px] text-slate-400">${r.filter}</div></td>
+          <td class="py-2.5 px-3">${r.tungsten}</td>
+          <td class="py-2.5 px-3">${r.doorClosedAt}</td>
+          <td class="py-2.5 px-3 text-emerald-400">${r.shutterOpenAt}</td>
+          <td class="py-2.5 px-3 text-sky-300">${r.shutterCloseAt}</td>
+          <td class="py-2.5 px-3 text-right font-bold">${r.durationSec.toFixed(1)}</td>
+          <td class="py-2.5 px-3 text-right">${r.fluence}</td>
+          <td class="py-2.5 px-3">${r.recordType}</td>
+          <td class="py-2.5 px-3">${r.operator}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+      if (!runRecords.length) {
+        tbody.innerHTML = '<tr><td colspan="12" class="py-4 px-3 text-center text-slate-500">离线演示：点击下方“本地离线仿真”按钮生成记录</td></tr>';
+      }
+      $('statValidRuns').innerText = validCount;
+      $('statTotalSec').innerText = totalSec.toFixed(1);
+    }
+
+    function renderRunTable() {
+      if (MODE === 'live') { loadRuns().catch(() => {}); }
+      else { renderOfflineTable(); }
+    }
+
+    function toggleConfirm(idx) {
+      if (MODE === 'live') { showToast('现场模式请在台账“点击核签”写库'); return; }
+      runRecords[idx].confirmed = !runRecords[idx].confirmed;
+      renderOfflineTable();
+    }
+
+    function exportAnisCsv() {
+      if (MODE === 'live') { window.location.href = '/api/export/csv'; showToast('正在导出后端 CSV（UTF-8 BOM）'); return; }
+      const headers = ["Run号", "Proposal_ID", "样品标识", "孔道", "光阑", "滤片", "钨块", "屏蔽门关闭", "Shutter开启", "Shutter关闭", "时长(s)", "注量", "类型", "值班"];
+      const rows = runRecords.map(r => [r.runNo, r.proposalId, r.sample, r.channel, r.aperture, r.filter, r.tungsten, r.doorClosedAt, r.shutterOpenAt, r.shutterCloseAt, r.durationSec, r.fluence, r.recordType, r.operator]);
+      const csvContent = "\ufeff" + [headers, ...rows].map(e => e.map(v => `"${v}"`).join(",")).join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ANIS_BL11_offline_${new Date().toISOString().split('T')[0]}.csv`;
+      a.click();
+      showToast("已导出离线演示 CSV");
+    }
+
+    function showToast(msg) {
+      const t = $('toast');
+      $('toastMsg').innerText = msg;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 3500);
+    }
+  </script>
+</body>
+</html>

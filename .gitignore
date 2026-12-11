@@ -1,0 +1,13 @@
+# Python 虚拟环境与字节码
+venv_anis/
+__pycache__/
+*.pyc
+
+# 本地数据库与运行输出
+data/*.db*
+data/server.out
+logs/
+
+# 导出文件
+*.csv
+*.log
