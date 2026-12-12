@@ -8,6 +8,8 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Phosphor Icons -->
   <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  <!-- SheetJS (支持浏览器端直接读取 Excel .xlsx/.xls 批量文件并导出) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
     * { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
@@ -88,8 +90,50 @@
     </div>
   </div>
 
-  <!-- ================= 主工作台 ================= -->
-  <main class="flex-1 p-4 lg:p-6 space-y-5 w-full">
+  <!-- ================= 主工作台：左侧扁平 Tab 导航 + 右侧全宽工作区（消除宽屏左右留白） ================= -->
+  <div class="flex-1 flex flex-col lg:flex-row w-full min-h-0">
+
+    <!-- 左侧扁平 Tab 导航栏 -->
+    <aside class="w-full lg:w-56 shrink-0 bg-[#0b111e] border-b lg:border-b-0 lg:border-r border-slate-800 p-3 flex flex-row lg:flex-col justify-between gap-2">
+      <nav class="flex flex-row lg:flex-col gap-1.5 w-full">
+        <button type="button" id="nav-monitor" onclick="switchMainTab('monitor')"
+          class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm shadow-sky-500/10">
+          <span class="flex items-center gap-2">
+            <i class="ph ph-monitor text-base text-sky-400"></i>
+            <span>联锁监控与记录台账</span>
+          </span>
+          <span id="navBadgeRuns" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/25 text-sky-200">-- 条</span>
+        </button>
+
+        <button type="button" id="nav-beamtime" onclick="switchMainTab('beamtime')"
+          class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
+          <span class="flex items-center gap-2">
+            <i class="ph ph-calculator text-base text-emerald-400"></i>
+            <span>计算有效束流时间</span>
+          </span>
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">核算</span>
+        </button>
+      </nav>
+
+      <!-- 侧边栏底部实时快门状态微缩指示 -->
+      <div class="hidden lg:block bg-slate-950/90 border border-slate-800/90 rounded-lg p-3 space-y-2 text-[11px] font-mono">
+        <div class="flex items-center justify-between text-slate-400">
+          <span>实时快门计时</span>
+          <span id="sidePhaseTag" class="text-amber-300 font-semibold">待命</span>
+        </div>
+        <div id="sideLiveTimer" class="text-lg font-extrabold text-white tracking-wider">00:00.0</div>
+        <div class="text-[10px] text-slate-500 border-t border-slate-800 pt-1.5 flex items-center justify-between">
+          <span>后台轮询</span>
+          <span class="text-emerald-400">500ms 同步</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧主内容区（移除 max-w-[1600px] 限制，w-full 自适应铺满宽屏） -->
+    <main class="flex-1 p-4 lg:p-5 w-full min-w-0">
+
+      <!-- ==================== 视图 1：联锁监控与记录台账 ==================== -->
+      <section id="view-monitor" class="space-y-5 w-full">
 
     <!-- 第一排：左右两栏高度严格匹配 + 全量放大版大屏易读字体 -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -488,7 +532,162 @@
       </div>
     </div>
 
-  </main>
+      </section>
+
+      <!-- ==================== 视图 2：独立 Tab 界面 · 用户有效束流时间核算中心 ==================== -->
+      <section id="view-beamtime" class="hidden space-y-5 w-full">
+
+        <!-- 核心核算卡片：支持单段手动起止时间计算 + CSV/Excel 批量导入计算 -->
+        <div class="bg-[#0e1626] border border-sky-800/60 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
+                <i class="ph ph-calculator text-xl"></i>
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <h2 class="font-bold text-base text-white">用户有效束流时间核算工作台</h2>
+                  <span class="px-2 py-0.5 rounded text-xs font-mono bg-sky-500/10 text-sky-300 border border-sky-500/30">
+                    单段手动查询 · CSV / Excel 批量核算
+                  </span>
+                </div>
+                <p class="text-xs text-slate-400">输入起止时间或上传批量时段表格，自动检索 MySQL 束流运行统计表并汇总最后一个字段 Proton_Num_Per_Min</p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div class="inline-flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs font-semibold">
+                <button type="button" id="tabBtSingle" onclick="switchBeamTab('single')" class="px-3.5 py-1.5 rounded-md bg-sky-600 text-white transition-all flex items-center gap-1.5">
+                  <i class="ph ph-clock"></i> 单段手动核算
+                </button>
+                <button type="button" id="tabBtBatch" onclick="switchBeamTab('batch')" class="px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition-all flex items-center gap-1.5">
+                  <i class="ph ph-file-xls"></i> 批量导入核算 (CSV / Excel)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 模式 A：单段手动起止时间计算 -->
+          <div id="panelBtSingle" class="space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
+              <div class="md:col-span-3">
+                <label class="block text-xs text-slate-300 font-medium mb-1.5">开始时间 (Start Time)</label>
+                <input type="text" id="btStartInput" placeholder="例如 2026-12-12 08:00:00" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm font-mono text-sky-300 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+              </div>
+              <div class="md:col-span-3">
+                <label class="block text-xs text-slate-300 font-medium mb-1.5">结束时间 (End Time)</label>
+                <input type="text" id="btEndInput" placeholder="例如 2026-12-12 12:30:00" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm font-mono text-sky-300 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+              </div>
+              <div class="md:col-span-3">
+                <label class="block text-xs text-slate-300 font-medium mb-1.5">课题/用户备注 (可选)</label>
+                <input type="text" id="btLabelInput" placeholder="例如 P112026101200001 / 样品A" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+              </div>
+              <div class="md:col-span-3 flex items-center gap-2">
+                <button type="button" onclick="calcSingleBeamTime()" id="btnCalcSingle" class="flex-1 py-2.5 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 transition-all shadow-lg shadow-sky-600/20">
+                  <i class="ph ph-play-circle text-lg"></i> 计算束流时间
+                </button>
+                <button type="button" onclick="fillCurrentRunTime()" title="一键填入流控当前 Run 起止时间" class="py-2.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium whitespace-nowrap transition-all">
+                  填入当前Run
+                </button>
+              </div>
+            </div>
+
+            <!-- 单段结果展示卡片 -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5 bg-slate-950/90 border border-slate-800 rounded-lg p-4 font-mono">
+              <div>
+                <div class="text-xs text-slate-400 font-sans">有效束流时间 (SUM 汇总)</div>
+                <div class="mt-1.5 flex items-baseline gap-1.5">
+                  <span id="btResValue" class="text-3xl font-extrabold text-emerald-400">--</span>
+                  <span class="text-xs text-slate-400" id="btResUnit">min</span>
+                </div>
+              </div>
+              <div>
+                <div class="text-xs text-slate-400 font-sans">折算小时数</div>
+                <div class="mt-1.5 flex items-baseline gap-1.5">
+                  <span id="btResHours" class="text-2xl font-bold text-sky-300">--</span>
+                  <span class="text-xs text-slate-400">h</span>
+                </div>
+              </div>
+              <div>
+                <div class="text-xs text-slate-400 font-sans">匹配数据库记录数</div>
+                <div class="mt-1.5 flex items-baseline gap-1.5">
+                  <span id="btResRows" class="text-2xl font-bold text-amber-300">--</span>
+                  <span class="text-xs text-slate-400">条</span>
+                </div>
+              </div>
+              <div>
+                <div class="text-xs text-slate-400 font-sans">实际检索 UTC 窗口</div>
+                <div id="btResUtcWindow" class="mt-2 text-xs text-slate-300 break-all">--</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 模式 B：批量导入计算 (CSV / XLSX) -->
+          <div id="panelBtBatch" class="hidden space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-950 border border-dashed border-slate-700 rounded-lg p-4">
+              <div class="flex flex-wrap items-center gap-3">
+                <label class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer flex items-center gap-1.5 transition-all">
+                  <i class="ph ph-upload-simple text-base"></i>
+                  <span>选择 CSV / Excel 文件</span>
+                  <input type="file" id="btBatchFileInput" accept=".csv,.xlsx,.xls" onchange="handleBatchFileSelect(event)" class="hidden">
+                </label>
+                <button type="button" onclick="downloadBatchTemplate()" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all">
+                  <i class="ph ph-download-simple text-base"></i> 下载标准批量模板 (.csv)
+                </button>
+                <span id="btBatchFileName" class="text-xs font-mono text-slate-400">
+                  支持列名：<code class="text-slate-200">开始时间 / start_time</code>、<code class="text-slate-200">结束时间 / end_time</code>、<code class="text-slate-200">用户或课题(可选) / label</code>
+                </span>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="runBatchBeamTime()" id="btnRunBatch" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-all">
+                  <i class="ph ph-play text-base"></i> 开始批量核算
+                </button>
+                <button type="button" onclick="exportBatchResultCsv()" id="btnExportBatch" disabled class="px-3.5 py-2 rounded-lg bg-slate-800 disabled:opacity-40 hover:bg-slate-700 text-emerald-300 border border-emerald-700/40 text-xs font-medium flex items-center gap-1.5 transition-all">
+                  <i class="ph ph-file-csv text-base"></i> 导出批量核算结果
+                </button>
+              </div>
+            </div>
+
+            <!-- 批量汇总统计条 -->
+            <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs font-mono">
+              <div class="flex flex-wrap items-center gap-5">
+                <span>已导入时段: <strong id="btBatchTotalCount" class="text-white">0</strong> 条</span>
+                <span>成功核算: <strong id="btBatchOkCount" class="text-emerald-400">0</strong> 条</span>
+                <span>累计有效束流时间: <strong id="btBatchSumVal" class="text-emerald-400 text-base">0.000</strong> <span class="text-slate-400">min</span> (<strong id="btBatchSumHours" class="text-sky-300 text-sm">0.00</strong> <span class="text-slate-400">h</span>)</span>
+              </div>
+              <span id="btBatchStatusHint" class="text-slate-400 font-sans">请先上传文件或下载模板填写后导入</span>
+            </div>
+
+            <!-- 批量计算结果预览表 -->
+            <div class="overflow-x-auto max-h-96 border border-slate-800 rounded-lg">
+              <table class="w-full text-left text-xs border-collapse">
+                <thead class="sticky top-0 bg-slate-900 text-slate-200 font-mono border-b border-slate-800">
+                  <tr>
+                    <th class="py-2.5 px-3">序号</th>
+                    <th class="py-2.5 px-3">用户 / 课题 / 备注</th>
+                    <th class="py-2.5 px-3">原始开始时间</th>
+                    <th class="py-2.5 px-3">原始结束时间</th>
+                    <th class="py-2.5 px-3 text-sky-300">查询 UTC 区间</th>
+                    <th class="py-2.5 px-3 text-right">命中记录数</th>
+                    <th class="py-2.5 px-3 text-right text-emerald-400">有效束流时间 (min)</th>
+                    <th class="py-2.5 px-3 text-right text-sky-300">折算小时 (h)</th>
+                    <th class="py-2.5 px-3">核算状态</th>
+                  </tr>
+                </thead>
+                <tbody id="btBatchTableBody" class="divide-y divide-slate-800/70 font-mono">
+                  <tr>
+                    <td colspan="9" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据，请选择 CSV 或 Excel 文件</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
 
   <!-- Toast 通知 -->
   <div id="toast" class="fixed bottom-6 right-6 z-50 hidden bg-slate-900 border border-emerald-500/50 text-white text-sm px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2">
@@ -508,11 +707,16 @@
     const state = { lastDoorClosedAt: "--:--:--" };
 
     let MODE = "offline";
+    let activeMainTab = "monitor";
     let runFilter = "";
     let logFilter = "";
     let liveState = null;
     let lastLiveDoor = null;
     let pollsInFlight = false;
+
+    // 批量束流时间缓存
+    let batchParsedRows = [];
+    let batchResultRows = [];
 
     const $ = (id) => document.getElementById(id);
 
@@ -523,6 +727,32 @@
       pollState();
       setInterval(pollState, POLL_MS);
     };
+
+    // ================= 左侧一级 Tab 切换 =================
+    function switchMainTab(tab) {
+      activeMainTab = tab;
+      const viewMonitor = $('view-monitor');
+      const viewBeamtime = $('view-beamtime');
+      const navMonitor = $('nav-monitor');
+      const navBeamtime = $('nav-beamtime');
+      if (!viewMonitor || !viewBeamtime || !navMonitor || !navBeamtime) return;
+
+      const navMonitorActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm shadow-sky-500/10";
+      const navBeamtimeActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 shadow-sm shadow-emerald-500/10";
+      const navIdle = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent";
+
+      if (tab === 'monitor') {
+        viewMonitor.classList.remove('hidden');
+        viewBeamtime.classList.add('hidden');
+        navMonitor.className = navMonitorActive;
+        navBeamtime.className = navIdle;
+      } else {
+        viewMonitor.classList.add('hidden');
+        viewBeamtime.classList.remove('hidden');
+        navBeamtime.className = navBeamtimeActive;
+        navMonitor.className = navIdle;
+      }
+    }
 
     function loadStaffState() {
       try {
@@ -701,6 +931,7 @@
     function renderPhase(phase, d, doorOpen) {
       const badge = $('stateBadge');
       const panel = $('machinePanel');
+      const sideTag = $('sidePhaseTag');
       if (phase === '换样中') {
         badge.className = "px-2.5 py-1 rounded text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center gap-1.5";
         badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span> 【状态 1：散射室开门换样中】中子开关硬件闭锁';
@@ -708,6 +939,10 @@
         panel.classList.add('door-glow');
         $('doorSenseBadge').innerText = "开门换样中";
         $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        if (sideTag) {
+          sideTag.innerText = "换样中";
+          sideTag.className = "text-rose-400 font-semibold";
+        }
       } else if (phase === '出束辐照中') {
         badge.className = "px-2.5 py-1 rounded text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center gap-1.5";
         badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span> 【状态 3：中子开关已开启 RUNNING】束流辐照进行中';
@@ -715,6 +950,10 @@
         panel.classList.add('running-glow');
         $('doorSenseBadge').innerText = "门闭锁已核验 · 出束中";
         $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        if (sideTag) {
+          sideTag.innerText = "出束中";
+          sideTag.className = "text-rose-400 font-semibold";
+        }
       } else {
         badge.className = "px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1.5";
         badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> 【状态 2：闭锁待命 ARMED】等待开启中子开关';
@@ -722,6 +961,10 @@
         panel.classList.add('armed-glow');
         $('doorSenseBadge').innerText = doorOpen ? "屏蔽门开启" : "门闭锁已核验";
         $('doorSenseBadge').className = doorOpen ? "text-rose-400 font-mono font-semibold" : "text-emerald-400 font-mono font-semibold";
+        if (sideTag) {
+          sideTag.innerText = "闭锁待命";
+          sideTag.className = "text-amber-300 font-semibold";
+        }
       }
       $('lastDoorClosedText').innerText = state.lastDoorClosedAt;
       const runText = d.run_no != null ? ('#' + d.run_no) : '#--';
@@ -848,7 +1091,10 @@
 
     function renderLiveMeters(d) {
       const elapsed = Number(d.elapsed_s || 0);
-      $('liveTimer').innerText = formatTimer(elapsed);
+      const timerFormatted = formatTimer(elapsed);
+      $('liveTimer').innerText = timerFormatted;
+      const sideTimer = $('sideLiveTimer');
+      if (sideTimer) sideTimer.innerText = timerFormatted;
       if (d.phase === '出束辐照中') {
         $('liveTimerNote').innerText = 't₀ 后精确计时';
       } else if (elapsed > 0) {
@@ -856,6 +1102,352 @@
       } else {
         $('liveTimerNote').innerText = '等待中子开关开启';
       }
+    }
+
+    // ================= 模块二：用户有效束流时间核算逻辑（单段 + 批量 CSV/Excel） =================
+    function switchBeamTab(tab) {
+      if (tab === 'single') {
+        $('panelBtSingle').classList.remove('hidden');
+        $('panelBtBatch').classList.add('hidden');
+        $('tabBtSingle').className = "px-3.5 py-1.5 rounded-md bg-sky-600 text-white transition-all flex items-center gap-1.5";
+        $('tabBtBatch').className = "px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition-all flex items-center gap-1.5";
+      } else {
+        $('panelBtSingle').classList.add('hidden');
+        $('panelBtBatch').classList.remove('hidden');
+        $('tabBtBatch').className = "px-3.5 py-1.5 rounded-md bg-sky-600 text-white transition-all flex items-center gap-1.5";
+        $('tabBtSingle').className = "px-3.5 py-1.5 rounded-md text-slate-400 hover:text-white transition-all flex items-center gap-1.5";
+      }
+    }
+
+    function fillCurrentRunTime() {
+      const s = $('cfgRunStart').innerText.trim();
+      const e = $('cfgRunEnd').innerText.trim();
+      const prop = $('cfgProposal').innerText.trim();
+      const desc = $('cfgSample').innerText.trim();
+      if (s && s !== '--') $('btStartInput').value = s;
+      if (e && e !== '--') $('btEndInput').value = e;
+      if ((prop && prop !== '--') || (desc && desc !== '--')) {
+        $('btLabelInput').value = [prop !== '--' ? prop : '', desc !== '--' ? desc : ''].filter(Boolean).join(' / ');
+      }
+      showToast('已从当前流控卡片填入起止时间');
+    }
+
+    function normalizeDateTimeToUtc(rawStr, tz) {
+      const s = String(rawStr || '').trim().replace(/\//g, '-');
+      if (!s) return null;
+      if (/^\d{10}(\.\d+)?$/.test(s)) {
+        const d = new Date(Number(s) * 1000);
+        return formatUtcDate(d);
+      }
+      if (/^\d{13}$/.test(s)) {
+        const d = new Date(Number(s));
+        return formatUtcDate(d);
+      }
+      const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+      if (!m) return null;
+      const year = Number(m[1]), month = Number(m[2]) - 1, day = Number(m[3]);
+      const hour = Number(m[4] || 0), min = Number(m[5] || 0), sec = Number(m[6] || 0);
+      let ms = Date.UTC(year, month, day, hour, min, sec);
+      if (Number.isNaN(ms)) return null;
+      if (tz === 'CST') {
+        ms -= 8 * 3600 * 1000;
+      }
+      return formatUtcDate(new Date(ms));
+    }
+
+    function formatUtcDate(d) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+    }
+
+    async function calcSingleBeamTime() {
+      const rawStart = $('btStartInput').value.trim();
+      const rawEnd = $('btEndInput').value.trim();
+      const tz = 'UTC';
+
+      if (!rawStart || !rawEnd) {
+        showToast('请输入完整的开始时间和结束时间');
+        return;
+      }
+      const startUtc = normalizeDateTimeToUtc(rawStart, tz);
+      const endUtc = normalizeDateTimeToUtc(rawEnd, tz);
+      if (!startUtc || !endUtc) {
+        showToast('时间格式无法解析，请使用 YYYY-MM-DD HH:MM:SS');
+        return;
+      }
+      if (startUtc > endUtc) {
+        showToast('结束时间不能早于开始时间');
+        return;
+      }
+
+      const btn = $('btnCalcSingle');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="ph ph-spinner animate-spin text-lg"></i> 核算中…';
+
+      try {
+        const url = `/api/beam-time?start=${encodeURIComponent(startUtc)}&end=${encodeURIComponent(endUtc)}`;
+        const resp = await fetch(url, { cache: 'no-store' });
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(`HTTP ${resp.status}: ${errText || '接口未就绪'}`);
+        }
+        const data = await resp.json();
+        const totalMin = Number(data.total_proton_num ?? data.beam_time_min ?? data.total ?? 0);
+        const rowsCount = data.sample_count ?? data.rows ?? '--';
+
+        $('btResValue').innerText = totalMin.toFixed(3);
+        $('btResHours').innerText = (totalMin / 60).toFixed(3);
+        $('btResRows').innerText = rowsCount;
+        $('btResUtcWindow').innerText = `${startUtc} ~ ${endUtc}`;
+        showToast('有效束流时间核算完成');
+      } catch (err) {
+        $('btResValue').innerText = '--';
+        $('btResHours').innerText = '--';
+        $('btResRows').innerText = '--';
+        $('btResUtcWindow').innerText = `${startUtc} ~ ${endUtc} (待后端 /api/beam-time 接入)`;
+        showToast('查询失败：' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="ph ph-play-circle text-lg"></i> 计算束流时间';
+      }
+    }
+
+    function downloadBatchTemplate() {
+      const csvRows = [
+        ['开始时间', '结束时间', '用户或课题'],
+        ['2026-12-12 00:00:00', '2026-12-12 04:30:00', 'P112026101200001_样品A'],
+        ['2026-12-12 05:00:00', '2026-12-12 09:15:00', 'P112026101200001_样品B']
+      ];
+      const csvContent = '\uFEFF' + csvRows.map(r => r.join(',')).join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'ANIS_有效束流时间批量核算模板.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('已下载批量核算 CSV 模板');
+    }
+
+    function handleBatchFileSelect(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      $('btBatchFileName').innerHTML = `已加载文件：<strong class="text-sky-300">${escapeHtml(file.name)}</strong>`;
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array', cellDates: false });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const rawJson = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+          if (!rawJson.length) {
+            showToast('导入文件为空，请检查表格内容');
+            return;
+          }
+
+          batchParsedRows = rawJson.map((row, idx) => {
+            const keys = Object.keys(row);
+            const startKey = keys.find(k => /start|开始|起始/i.test(k)) || keys[0];
+            const endKey = keys.find(k => /end|结束|终止/i.test(k)) || keys[1];
+            const labelKey = keys.find(k => /label|user|proposal|sample|课题|用户|样品|备注|名称/i.test(k)) || keys[2];
+            return {
+              index: idx + 1,
+              label: labelKey ? String(row[labelKey] || '').trim() : `时段 #${idx + 1}`,
+              raw_start: String(row[startKey] || '').trim(),
+              raw_end: String(row[endKey] || '').trim()
+            };
+          });
+
+          $('btBatchTotalCount').innerText = batchParsedRows.length;
+          $('btBatchOkCount').innerText = '0';
+          $('btBatchSumVal').innerText = '0.000';
+          $('btBatchSumHours').innerText = '0.00';
+          $('btBatchStatusHint').innerText = `已识别 ${batchParsedRows.length} 个时间段，点击「开始批量核算」执行查询`;
+          renderBatchPreviewRows(batchParsedRows.map(r => ({
+            ...r,
+            start_utc: '--',
+            end_utc: '--',
+            sample_count: '--',
+            beam_time_min: null,
+            status: '待核算'
+          })));
+          showToast(`成功解析 ${batchParsedRows.length} 行时间段`);
+        } catch (err) {
+          showToast('文件解析失败：' + err.message);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    async function runBatchBeamTime() {
+      if (!batchParsedRows.length) {
+        showToast('请先选择要导入的 CSV 或 Excel 文件');
+        return;
+      }
+      const tz = 'UTC';
+      const btn = $('btnRunBatch');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="ph ph-spinner animate-spin text-base"></i> 批量核算中…';
+
+      const prepared = batchParsedRows.map((item) => {
+        const sUtc = normalizeDateTimeToUtc(item.raw_start, tz);
+        const eUtc = normalizeDateTimeToUtc(item.raw_end, tz);
+        let error = '';
+        if (!sUtc || !eUtc) error = '时间格式错误';
+        else if (sUtc > eUtc) error = '结束早于开始';
+        return {
+          index: item.index,
+          label: item.label || `时段 #${item.index}`,
+          raw_start: item.raw_start,
+          raw_end: item.raw_end,
+          start_utc: sUtc,
+          end_utc: eUtc,
+          error
+        };
+      });
+
+      const validItems = prepared.filter(x => !x.error);
+
+      try {
+        const resp = await fetch('/api/beam-time/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            timezone: tz,
+            items: validItems.map(x => ({
+              index: x.index,
+              label: x.label,
+              start: x.start_utc,
+              end: x.end_utc
+            }))
+          })
+        });
+
+        let resultMap = new Map();
+        if (resp.ok) {
+          const data = await resp.json();
+          (data.items || []).forEach(res => resultMap.set(res.index, res));
+        } else {
+          for (const item of validItems) {
+            const r = await fetch(`/api/beam-time?start=${encodeURIComponent(item.start_utc)}&end=${encodeURIComponent(item.end_utc)}`, { cache: 'no-store' });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const d = await r.json();
+            resultMap.set(item.index, {
+              index: item.index,
+              total_proton_num: d.total_proton_num ?? d.beam_time_min ?? d.total ?? 0,
+              sample_count: d.sample_count ?? d.rows ?? 0,
+              status: '已完成'
+            });
+          }
+        }
+
+        let okCount = 0;
+        let totalSum = 0;
+        batchResultRows = prepared.map((item) => {
+          if (item.error) {
+            return { ...item, sample_count: 0, beam_time_min: null, status: item.error };
+          }
+          const matched = resultMap.get(item.index);
+          if (!matched || matched.error) {
+            return { ...item, sample_count: 0, beam_time_min: null, status: (matched && matched.error) || '查询失败' };
+          }
+          const val = Number(matched.total_proton_num ?? matched.beam_time_min ?? 0);
+          okCount++;
+          totalSum += val;
+          return {
+            ...item,
+            sample_count: matched.sample_count ?? 0,
+            beam_time_min: val,
+            status: matched.status || '已完成'
+          };
+        });
+
+        $('btBatchTotalCount').innerText = batchResultRows.length;
+        $('btBatchOkCount').innerText = okCount;
+        $('btBatchSumVal').innerText = totalSum.toFixed(3);
+        $('btBatchSumHours').innerText = (totalSum / 60).toFixed(2);
+        $('btBatchStatusHint').innerText = `批量核算完成：${okCount}/${batchResultRows.length} 条有效`;
+        $('btnExportBatch').disabled = batchResultRows.length === 0;
+        renderBatchPreviewRows(batchResultRows);
+        showToast(`批量核算完成，累计 ${totalSum.toFixed(3)} min`);
+      } catch (err) {
+        showToast('批量核算失败：' + err.message);
+        $('btBatchStatusHint').innerText = '批量核算失败，请确认后端数据库连接与 /api/beam-time 接口';
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="ph ph-play text-base"></i> 开始批量核算';
+      }
+    }
+
+    function renderBatchPreviewRows(rows) {
+      const tbody = $('btBatchTableBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((r) => {
+        const isOk = r.beam_time_min !== null && !Number.isNaN(r.beam_time_min);
+        const minStr = isOk ? Number(r.beam_time_min).toFixed(3) : '--';
+        const hrStr = isOk ? (Number(r.beam_time_min) / 60).toFixed(3) : '--';
+        const utcRange = (r.start_utc && r.end_utc && r.start_utc !== '--') ? `${r.start_utc} ~ ${r.end_utc}` : '--';
+        return `
+          <tr class="hover:bg-slate-800/40 text-slate-200">
+            <td class="py-2 px-3 text-slate-400">${r.index}</td>
+            <td class="py-2 px-3 font-sans text-amber-300 font-medium">${escapeHtml(r.label || '--')}</td>
+            <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(r.raw_start || '--')}</td>
+            <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(r.raw_end || '--')}</td>
+            <td class="py-2 px-3 text-sky-300 whitespace-nowrap">${escapeHtml(utcRange)}</td>
+            <td class="py-2 px-3 text-right">${r.sample_count ?? '--'}</td>
+            <td class="py-2 px-3 text-right font-bold text-emerald-400">${minStr}</td>
+            <td class="py-2 px-3 text-right text-sky-300">${hrStr}</td>
+            <td class="py-2 px-3 font-sans">
+              <span class="px-2 py-0.5 rounded text-[11px] ${
+                isOk ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                     : (r.status === '待核算' ? 'bg-slate-800 text-slate-300' : 'bg-rose-500/15 text-rose-300 border border-rose-500/30')
+              }">${escapeHtml(r.status)}</span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function exportBatchResultCsv() {
+      if (!batchResultRows.length) return;
+      const header = ['序号', '用户/课题/备注', '原始开始时间', '原始结束时间', 'UTC开始时间', 'UTC结束时间', '命中记录数', '有效束流时间(min)', '折算小时(h)', '状态'];
+      const lines = [header.join(',')];
+      let sumMin = 0;
+      batchResultRows.forEach((r) => {
+        const isOk = r.beam_time_min !== null && !Number.isNaN(r.beam_time_min);
+        if (isOk) sumMin += Number(r.beam_time_min);
+        lines.push([
+          r.index,
+          `"${String(r.label || '').replace(/"/g, '""')}"`,
+          `"${r.raw_start || ''}"`,
+          `"${r.raw_end || ''}"`,
+          `"${r.start_utc || ''}"`,
+          `"${r.end_utc || ''}"`,
+          r.sample_count ?? 0,
+          isOk ? Number(r.beam_time_min).toFixed(3) : '',
+          isOk ? (Number(r.beam_time_min) / 60).toFixed(3) : '',
+          `"${r.status || ''}"`
+        ].join(','));
+      });
+      lines.push(['总计', '', '', '', '', '', '', sumMin.toFixed(3), (sumMin / 60).toFixed(3), ''].join(','));
+
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ANIS_有效束流时间批量核算结果_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('已导出批量核算结果 CSV');
     }
 
     function setText(id, value) {
@@ -978,6 +1570,8 @@
       }
       $('statValidRuns').innerText = validCount;
       $('statTotalSec').innerText = totalSec.toFixed(1);
+      const navBadge = $('navBadgeRuns');
+      if (navBadge) navBadge.innerText = validCount + ' 条';
     }
 
     const LOG_BADGE_STYLES = {
@@ -1131,7 +1725,12 @@
 
     function renderRunTable() {
       if (MODE === 'live') { loadRuns().catch(() => {}); }
-      else { $('statValidRuns').innerText = '--'; $('statTotalSec').innerText = '--'; }
+      else {
+        $('statValidRuns').innerText = '--';
+        $('statTotalSec').innerText = '--';
+        const navBadge = $('navBadgeRuns');
+        if (navBadge) navBadge.innerText = '-- 条';
+      }
     }
 
     function exportAnisCsv() {

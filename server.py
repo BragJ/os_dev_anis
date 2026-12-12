@@ -25,6 +25,13 @@ from pydantic import BaseModel, Field
 
 from db import AnisDB, now_ms
 from epics_env import ReadOnlyPVClient
+from proton_db import (
+    ProtonDBConfigError,
+    ProtonDBError,
+    ProtonDBService,
+    ProtonDBUnavailableError,
+    load_dotenv,
+)
 from recorder import (
     PV_BEAMSIZE,
     PV_BEAMTIME,
@@ -152,6 +159,30 @@ class ConfirmPayload(BaseModel):
     operator: str | None = Field(default=None, max_length=500)
 
 
+class BeamTimeItemPayload(BaseModel):
+    index: int | None = None
+    label: str | None = Field(default=None, max_length=200)
+    start: str | None = Field(default=None, max_length=64)
+    end: str | None = Field(default=None, max_length=64)
+
+
+class BeamTimeBatchPayload(BaseModel):
+    items: list[BeamTimeItemPayload] = Field(default_factory=list, max_length=500)
+
+
+BEAMTIME = ProtonDBService()
+
+
+def beamtime_error_response(exc: ProtonDBError) -> JSONResponse:
+    status_code = getattr(exc, "status_code", 500)
+    if isinstance(exc, (ProtonDBConfigError, ProtonDBUnavailableError)):
+        status_code = 503
+    return JSONResponse(
+        status_code=status_code,
+        content={"ok": False, "error": str(exc), "status": "数据库不可用" if status_code >= 500 else "参数错误"},
+    )
+
+
 def read_pv(client: ReadOnlyPVClient):
     if not client:
         return None
@@ -257,6 +288,7 @@ STATE = AppState()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    load_dotenv()
     STATE.start()
     try:
         yield
@@ -338,6 +370,33 @@ def api_settings(payload: SettingsPayload):
         return {"ok": True, "settings": STATE.db.get_settings()}
     settings = STATE.db.update_settings(updates)
     return {"ok": True, "settings": settings}
+
+
+@app.get("/api/beam-time")
+def api_beam_time(
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+):
+    try:
+        result = BEAMTIME.query_range(start, end)
+    except ProtonDBError as exc:
+        return beamtime_error_response(exc)
+    return {
+        "ok": True,
+        "start_utc": result["start_utc"],
+        "end_utc": result["end_utc"],
+        "sample_count": result["sample_count"],
+        "total_proton_num": result["total_proton_num"],
+    }
+
+
+@app.post("/api/beam-time/batch")
+def api_beam_time_batch(payload: BeamTimeBatchPayload):
+    try:
+        result = BEAMTIME.query_batch([item.model_dump() for item in payload.items])
+    except ProtonDBError as exc:
+        return beamtime_error_response(exc)
+    return {"ok": True, "items": result["items"], "total_sum": result["total_sum"]}
 
 
 @app.get("/api/export/csv")
