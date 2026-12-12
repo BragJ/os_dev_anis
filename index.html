@@ -89,7 +89,7 @@
   </div>
 
   <!-- ================= 主工作台 ================= -->
-  <main class="flex-1 p-4 lg:p-6 space-y-5 max-w-[1600px] w-full mx-auto">
+  <main class="flex-1 p-4 lg:p-6 space-y-5 w-full">
 
     <!-- 第一排：左右两栏高度严格匹配 + 全量放大版大屏易读字体 -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -421,22 +421,22 @@
         <table class="w-full text-left text-xs border-collapse">
           <thead>
             <tr class="bg-slate-900/90 text-slate-200 font-mono text-xs border-b border-slate-800 whitespace-nowrap">
-              <th class="py-2.5 px-3">Run号 (流控只读)</th>
-              <th class="py-2.5 px-3">Proposal ID</th>
-              <th class="py-2.5 px-3">UserID</th>
-              <th class="py-2.5 px-3">实验描述</th>
-              <th class="py-2.5 px-3">孔道工况 &amp; BeamSize</th>
-              <th class="py-2.5 px-3">FC / TF / 磁铁</th>
-              <th class="py-2.5 px-3 text-amber-300/90">屏蔽门开启</th>
-              <th class="py-2.5 px-3 text-amber-300">屏蔽门关闭</th>
-              <th class="py-2.5 px-3 text-rose-400">中子开关开启 (t₀)</th>
-              <th class="py-2.5 px-3 text-emerald-400">中子开关关闭 (t₁)</th>
-              <th class="py-2.5 px-3 text-right">时长(s)</th>
-              <th class="py-2.5 px-3 text-right">Total 注量 (n/cm²)</th>
-              <th class="py-2.5 px-3 text-right">En≥1MeV 注量 (n/cm²)</th>
-              <th class="py-2.5 px-3 text-right">En≥10MeV 注量 (n/cm²)</th>
-              <th class="py-2.5 px-3">分类/状态</th>
-              <th class="py-2.5 px-3">值班/客户确认</th>
+              <th class="py-2.5 px-2.5">Run号 (流控只读)</th>
+              <th class="py-2.5 px-2.5">Proposal ID</th>
+              <th class="py-2.5 px-2.5">UserID</th>
+              <th class="py-2.5 px-2.5">实验描述</th>
+              <th class="py-2.5 px-2.5">孔道工况 &amp; BeamSize</th>
+              <th class="py-2.5 px-2.5">FC / TF / 磁铁</th>
+              <th class="py-2.5 px-2.5 text-amber-300/90">屏蔽门开启</th>
+              <th class="py-2.5 px-2.5 text-amber-300">屏蔽门关闭</th>
+              <th class="py-2.5 px-2.5 text-rose-400">中子开关开启 (t₀)</th>
+              <th class="py-2.5 px-2.5 text-emerald-400">中子开关关闭 (t₁)</th>
+              <th class="py-2.5 px-2.5 text-right">时长(s)</th>
+              <th class="py-2.5 px-2.5 text-right">Total 注量 (n/cm²)</th>
+              <th class="py-2.5 px-2.5 text-right">En≥1MeV 注量 (n/cm²)</th>
+              <th class="py-2.5 px-2.5 text-right">En≥10MeV 注量 (n/cm²)</th>
+              <th class="py-2.5 px-2.5">分类/状态</th>
+              <th class="py-2.5 px-2.5">值班/客户确认</th>
             </tr>
           </thead>
           <tbody id="runTableBody" class="divide-y divide-slate-800/70 font-mono text-xs">
@@ -925,41 +925,41 @@
         tr.className = isDebug ? "bg-slate-900/30 text-slate-500 hover:bg-slate-800/30 transition-colors"
                                : "hover:bg-slate-800/50 text-slate-200 transition-colors";
         tr.innerHTML = `
-          <td class="py-2.5 px-3 font-bold whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-sky-400'}">#${r.run_no ?? '--'}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap">${escapeHtml(r.proposal_id || '--')}</td>
-          <td class="py-2.5 px-3 text-sky-300 whitespace-nowrap">${escapeHtml(r.user_id || '--')}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-amber-300 font-semibold'}">${escapeHtml(r.sample_no || '--')}</td>
-          <td class="py-2.5 px-3">
+          <td class="py-2.5 px-2.5 font-bold whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-sky-400'}">#${r.run_no ?? '--'}</td>
+          <td class="py-2.5 px-2.5 whitespace-nowrap">${escapeHtml(r.proposal_id || '--')}</td>
+          <td class="py-2.5 px-2.5 text-sky-300 whitespace-nowrap">${escapeHtml(r.user_id || '--')}</td>
+          <td class="py-2.5 px-2.5 whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-amber-300 font-semibold'}">${escapeHtml(r.sample_no || '--')}</td>
+          <td class="py-2.5 px-2.5">
             <div class="text-emerald-300 font-semibold whitespace-nowrap">${escapeHtml(r.channels || '--')}</div>
             <div class="text-[11px] text-slate-400 whitespace-nowrap">${escapeHtml(r.code || '')} · 束斑 ${escapeHtml(r.beamsize || '--')}</div>
           </td>
-          <td class="py-2.5 px-3">
+          <td class="py-2.5 px-2.5">
             <div class="text-xs text-slate-200 whitespace-nowrap">FC ${escapeHtml(r.fc || '--')} · TF ${escapeHtml(r.tf || '--')}</div>
             <div class="text-[11px] text-slate-400 whitespace-nowrap">磁铁 ${escapeHtml(r.magnet || '--')} · ${r.power_kw != null ? Number(r.power_kw).toFixed(1) + ' kW' : '--'}</div>
           </td>
-          <td class="py-2.5 px-3 text-amber-300/90 whitespace-nowrap">${msToTime(r.door_open_ms)}</td>
-          <td class="py-2.5 px-3 text-amber-300 whitespace-nowrap">${msToTime(r.door_close_ms)}</td>
-          <td class="py-2.5 px-3 text-rose-400 whitespace-nowrap">${msToTime(r.t0_ms)}</td>
-          <td class="py-2.5 px-3 text-emerald-400 whitespace-nowrap">${msToTime(r.t1_ms)}</td>
-          <td class="py-2.5 px-3 text-right font-bold">${r.duration_s != null ? Number(r.duration_s).toFixed(1) : '--'}</td>
-          <td class="py-2.5 px-3 text-right">
+          <td class="py-2.5 px-2.5 text-amber-300/90 whitespace-nowrap">${msToTime(r.door_open_ms)}</td>
+          <td class="py-2.5 px-2.5 text-amber-300 whitespace-nowrap">${msToTime(r.door_close_ms)}</td>
+          <td class="py-2.5 px-2.5 text-rose-400 whitespace-nowrap">${msToTime(r.t0_ms)}</td>
+          <td class="py-2.5 px-2.5 text-emerald-400 whitespace-nowrap">${msToTime(r.t1_ms)}</td>
+          <td class="py-2.5 px-2.5 text-right font-bold">${r.duration_s != null ? Number(r.duration_s).toFixed(1) : '--'}</td>
+          <td class="py-2.5 px-2.5 text-right">
             <div class="text-emerald-400">${fmt3(r.fluence_a)}</div>
             <div class="text-[11px] text-cyan-400">Δ ${fmt3(r.fluence_delta_a)}</div>
           </td>
-          <td class="py-2.5 px-3 text-right">
+          <td class="py-2.5 px-2.5 text-right">
             <div class="text-emerald-400">${fmt3(r.fluence_b)}</div>
             <div class="text-[11px] text-cyan-400">Δ ${fmt3(r.fluence_delta_b)}</div>
           </td>
-          <td class="py-2.5 px-3 text-right">
+          <td class="py-2.5 px-2.5 text-right">
             <div class="text-emerald-400">${fmt3(r.fluence_c)}</div>
             <div class="text-[11px] text-cyan-400">Δ ${fmt3(r.fluence_delta_c)}</div>
           </td>
-          <td class="py-2.5 px-3">
+          <td class="py-2.5 px-2.5">
             <span class="px-2 py-0.5 rounded text-[11px] font-sans font-semibold whitespace-nowrap ${isDebug ? 'bg-slate-800 text-slate-400' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}">
               ${escapeHtml(r.classification || r.status || '--')}
             </span>
           </td>
-          <td class="py-2.5 px-3 font-sans">
+          <td class="py-2.5 px-2.5 font-sans">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs text-slate-300 max-w-[160px] truncate" title="${escapeHtml(r.confirmed_by || '--')}">${escapeHtml(r.confirmed_by || '--')}</span>
               <button onclick="confirmRun(${r.id})" class="px-2.5 py-0.5 rounded text-[11px] font-semibold transition-all whitespace-nowrap ${r.confirmed ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-300 hover:text-white'}">
@@ -972,7 +972,7 @@
       });
 
       if (!tbody.children.length) {
-        tbody.innerHTML = '<tr><td colspan="16" class="py-4 px-3 text-center text-slate-400">暂无 Run 记录（等待开门 / 中子开关事件）</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="16" class="py-4 px-2.5 text-center text-slate-400">暂无 Run 记录（等待开门 / 中子开关事件）</td></tr>';
       }
       $('statValidRuns').innerText = validCount;
       $('statTotalSec').innerText = totalSec.toFixed(1);
