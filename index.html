@@ -316,7 +316,7 @@
             <div>
               <div class="text-xs text-slate-300 font-medium mb-1.5 flex items-center justify-between">
                 <span>Experiment Description</span>
-                <span class="text-[11px] text-amber-400 font-mono">exp_desc</span>
+                <span class="text-[11px] text-amber-400 font-mono" title="EXP_IB1_ANIS:SOFT:sample_name">sample_name</span>
               </div>
               <div id="cfgSample" class="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-sm text-amber-300 font-mono font-bold truncate">--</div>
             </div>
@@ -730,7 +730,7 @@
         当前绑定 Run <strong class="text-sky-400">${runText}</strong> |
         课题: <strong class="text-white">${escapeHtml(d.proposal_id || '--')}</strong> |
         用户: <strong class="text-sky-300">${escapeHtml(d.user_id || '--')}</strong> |
-        实验描述: <strong class="text-amber-300">${escapeHtml(d.exp_desc || '--')}</strong> |
+        实验描述: <strong class="text-amber-300">${escapeHtml(d.sample_no || d.exp_desc || '--')}</strong> |
         孔道: <strong class="text-emerald-300">${escapeHtml(comboText)}</strong> |
         束斑: <strong class="text-emerald-300">${escapeHtml(d.beamsize || '--')}</strong>
       `;
@@ -807,7 +807,7 @@
     function renderFlowPanel(d) {
       setText('cfgProposal', d.proposal_id);
       setText('cfgUserId', d.user_id);
-      setText('cfgSample', d.exp_desc);
+      setText('cfgSample', d.sample_no || d.exp_desc);
       setText('cfgBeamsize', d.beamsize);
       setText('cfgRunStart', d.soft_runstarttime);
       setText('cfgRunEnd', d.soft_runendtime);
@@ -861,7 +861,9 @@
     function setText(id, value) {
       const el = $(id);
       if (!el) return;
-      const text = (value === null || value === undefined || value === '') ? '--' : String(value);
+      const raw = (value === null || value === undefined) ? '' : String(value).replace(/\0/g, '').trim();
+      const invalid = raw === '' || /^(null|n\/a|none|nan|undefined|1211)$/i.test(raw);
+      const text = invalid ? '--' : raw;
       el.innerText = text;
       el.title = text;
     }
@@ -1004,21 +1006,51 @@
       return LOG_BADGE_STYLES[cat] ? cat : "CONFIG";
     }
 
+    const AUDIT_NOISE_EVENTS = new Set([
+      "Web服务启动", "Web服务停止", "系统启动", "系统停止",
+      "日志清空", "配置更新", "断线告警", "断线重连恢复",
+      "PV读取异常", "状态机异常"
+    ]);
+    const AUDIT_NOISE_MESSAGE_PATTERN = /Web\s*服务已(启动|停止)|记录中枢(启动|停止)|状态机(进入|退出)监听|连接池心跳|健康检查/;
+
+    function isAuditNoise(row) {
+      const event = String(row.event || "").trim();
+      const message = String(row.message || "").trim();
+      return AUDIT_NOISE_EVENTS.has(event) || AUDIT_NOISE_MESSAGE_PATTERN.test(message);
+    }
+
+    function formatLogTime(row) {
+      const pad = (value) => String(value).padStart(2, '0');
+      const formatDate = (date) => {
+        if (Number.isNaN(date.getTime())) return '';
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' +
+               pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+      };
+      if (row.ts_ms != null && Number.isFinite(Number(row.ts_ms))) {
+        return formatDate(new Date(Number(row.ts_ms))) || '--';
+      }
+      const text = String(row.time_text || '').trim();
+      if (!text) return '--';
+      const parsed = new Date(text.replace(' ', 'T').replace(/\.\d+$/, ''));
+      return formatDate(parsed) || text.replace(/\.\d+$/, '');
+    }
+
     function renderLogRows(items) {
       const container = $('auditLogContainer');
-      $('logCount').innerText = items.length;
-      if (!items.length) {
+      const visibleItems = items.filter((row) => !isAuditNoise(row));
+      $('logCount').innerText = visibleItems.length;
+      if (!visibleItems.length) {
         container.innerHTML = '<div class="text-slate-400 px-2 py-1">暂无事件，等待屏蔽门 / 中子开关边沿…</div>';
         return;
       }
-      container.innerHTML = items.map((row, idx) => {
+      container.innerHTML = visibleItems.map((row, idx) => {
         const key = getLogStyleKey(row);
         const cat = (row.category || "CONFIG").toUpperCase();
         const text = row.message || row.event || "--";
         const runTag = row.run_id != null ? ` <span class="text-[11px] text-slate-400">[Run#${row.run_id}]</span>` : '';
         return `
           <div class="flex items-start gap-2.5 leading-relaxed hover:bg-slate-900/60 px-2 py-0.5 rounded ${idx === 0 ? 'bg-slate-900/50 border-l-2 border-sky-400' : ''}">
-            <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(row.time_text || '--')}]</span>
+            <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(formatLogTime(row))}]</span>
             <span class="px-1.5 py-0 rounded text-[11px] border shrink-0 ${LOG_BADGE_STYLES[key]}">${escapeHtml(cat)}</span>
             <span class="${LOG_TEXT_COLORS[key]} break-all">${escapeHtml(text)}${runTag}</span>
           </div>

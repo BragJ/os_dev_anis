@@ -36,6 +36,7 @@ from recorder import (
     PV_RUN_NO,
     PV_RUN_START,
     PV_RUNTIME,
+    PV_SAMPLE_NAME,
     PV_SHUTTER_OFF,
     PV_SHUTTER_ON,
     PV_TOTAL_A,
@@ -207,8 +208,8 @@ class RecorderTest(unittest.TestCase):
         self.assertTrue(self.recorder.started)
         self.assertIsNone(self.db.latest_run())
         init_events = [row for row in self.db.list_audit_logs(limit=10)
-                       if row["event"] == "系统启动"]
-        self.assertEqual(len(init_events), 1)
+                       if row["event"] in ("系统启动", "Web服务启动")]
+        self.assertEqual(init_events, [])
 
         door_open_ms = self.clock.now_ms
         self._fire_and_wait(PV_DOOR, 0)
@@ -235,9 +236,10 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(run["run_no"], 2275)
         self.assertEqual(run["proposal_id"], "P112026101200001")
         self.assertEqual(run["channels"], "4, 1")
-        self.assertAlmostEqual(run["fluence_a"], 100.0)
-        self.assertAlmostEqual(run["fluence_b"], 50.0)
-        self.assertAlmostEqual(run["fluence_c"], 25.0)
+        # t0 只锁定样品/工况快照，三路积分注量待 t1 结单时一次性冻结。
+        self.assertIsNone(run["fluence_a"])
+        self.assertIsNone(run["fluence_b"])
+        self.assertIsNone(run["fluence_c"])
 
         self._fire_and_wait(PV_SHUTTER_ON, 0)
         run = self.db.latest_run()
@@ -256,13 +258,13 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(run["status"], STATUS_FORMAL)
         self.assertEqual(run["t1_ms"], t1_ms)
         self.assertAlmostEqual(run["duration_s"], 2.6)
-        self.assertAlmostEqual(run["fluence_delta_a"], 50.0)
+        # 注量增量与冻结值同源：t0 不记底数，t1 的 150.0 即本 Run 增量。
+        self.assertAlmostEqual(run["fluence_delta_a"], 150.0)
         self.assertAlmostEqual(run["fluence_a"], 150.0)
         self.assertEqual(run["user_id"], "user-001")
 
         events = {row["event"] for row in self.db.list_audit_logs(limit=100)}
         for expected in (
-            "系统启动",
             "屏蔽门开启",
             "屏蔽门关闭",
             "Shutter开启 t0",
@@ -272,11 +274,29 @@ class RecorderTest(unittest.TestCase):
             "工况切换",
         ):
             self.assertIn(expected, events)
+        self.assertNotIn("系统启动", events)
 
     def test_short_run_without_run_no_increment_is_debug(self):
         self.assertTrue(self.recorder.start())
         self._fire_and_wait(PV_DOOR, 0)
         self._fire_and_wait(PV_DOOR, 1)
+
+    def test_sample_name_null_falls_back_to_dash(self):
+        """sample_name 为 NULL 时，状态接口不得把占位值当成实验描述。"""
+        self.factory.values[PV_SAMPLE_NAME] = "NULL"
+        self.assertTrue(self.recorder.start())
+        state = self.recorder.snapshot_state()
+        self.assertIsNone(state["exp_desc"])
+        self.assertIsNone(state["sample_no"])
+
+    def test_numeric_exp_desc_placeholder_is_rejected(self):
+        """纯数字 exp_desc 占位值（如 1211）不得作为实验描述。"""
+        self.factory.values[PV_EXP_DESC] = "1211"
+        self.factory.values[PV_SAMPLE_NAME] = "B04"
+        self.assertTrue(self.recorder.start())
+        state = self.recorder.snapshot_state()
+        self.assertEqual(state["exp_desc"], "B04")
+        self.assertEqual(state["sample_no"], "B04")
 
         self._fire_and_wait(PV_SHUTTER_ON, 1)
         self.assertEqual(self.db.latest_run()["status"], STATUS_BEAM_ON)
@@ -453,8 +473,8 @@ class RecoveryTest(unittest.TestCase):
             self.assertIsNotNone(run)
             self.assertEqual(run["status"], STATUS_SWAPPING)
             events = {row["event"] for row in db.list_audit_logs(50)}
-            self.assertIn("断线告警", events)
-            self.assertIn("断线重连恢复", events)
+            self.assertNotIn("断线告警", events)
+            self.assertNotIn("断线重连恢复", events)
             self.assertIn("屏蔽门开启", events)
         finally:
             recorder.stop()

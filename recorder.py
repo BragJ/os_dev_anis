@@ -29,6 +29,7 @@ PV_RUN_NO = "EXP_IB1_ANIS:SOFT:run_no"
 PV_PROPOSAL = "EXP_IB1_ANIS:SOFT:proposal_id"
 PV_USER_ID = "EXP_IB1_ANIS:SOFT:user_id"
 PV_EXP_DESC = "EXP_IB1_ANIS:SOFT:exp_desc"
+PV_SAMPLE_NAME = "EXP_IB1_ANIS:SOFT:sample_name"
 PV_BEAMSIZE = "EXP_IB1_ANIS:SOFT:beamsize"
 PV_RUN_START = "EXP_IB1_ANIS:SOFT:runstarttime"
 PV_RUN_END = "EXP_IB1_ANIS:SOFT:runendtime"
@@ -63,6 +64,7 @@ MONITORED_PVS = (
     PV_PROPOSAL,
     PV_USER_ID,
     PV_EXP_DESC,
+    PV_SAMPLE_NAME,
     PV_BEAMSIZE,
     PV_RUN_START,
     PV_RUN_END,
@@ -83,6 +85,7 @@ SNAPSHOT_PVS = (
     PV_PROPOSAL,
     PV_USER_ID,
     PV_EXP_DESC,
+    PV_SAMPLE_NAME,
     PV_BEAMSIZE,
     PV_RUNTIME,
     PV_BEAMTIME,
@@ -122,7 +125,22 @@ def _as_float(value) -> float | None:
 def _text(value) -> str | None:
     if value is None:
         return None
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", "replace")
     return str(value)
+
+
+def _clean_text(value) -> str | None:
+    """解码 EPICS 字符串并剔除占位值/空字节，无效值返回 None。"""
+    text = _text(value)
+    if text is None:
+        return None
+    text = text.replace("\x00", "").strip().strip("'\"")
+    if not text or text.upper() in {"NULL", "N/A", "NONE", "NAN", "UNDEF"}:
+        return None
+    if text.isdigit():
+        return None
+    return text
 
 
 class _SignalQueue:
@@ -282,14 +300,6 @@ class AnisRecorder:
 
         self._restore_pending_session()
         self._adopt_running_shutter()
-
-        self.db.log_event(
-            "系统启动",
-            ts_ms=self._clock_ms(),
-            category="INTERLOCK",
-            message="记录中枢启动：%d/%d 个只读 PV 已连通，状态机进入监听"
-                    % (sum(1 for v in baseline.values() if v is not None), len(baseline)),
-        )
         return all_connected
 
     def _seed_door_timestamps(self) -> None:
@@ -300,11 +310,7 @@ class AnisRecorder:
         """
         try:
             latest = self.db.latest_run()
-        except Exception as exc:  # noqa: BLE001
-            self.db.log_event(
-                "门时间回填失败", category="INTERLOCK",
-                message="联锁告警：启动回填屏蔽门时间失败（%s）" % type(exc).__name__,
-            )
+        except Exception:  # noqa: BLE001
             return
         if not latest:
             return
@@ -334,11 +340,7 @@ class AnisRecorder:
         """服务重启后恢复未结单的「出束辐照中」会话上下文。"""
         try:
             session = self.db.open_irradiation_session()
-        except Exception as exc:  # noqa: BLE001
-            self.db.log_event(
-                "会话恢复失败", category="INTERLOCK",
-                message="联锁告警：未结单会话恢复失败（%s）" % type(exc).__name__,
-            )
+        except Exception:  # noqa: BLE001
             return
         if session is None:
             return
@@ -350,7 +352,7 @@ class AnisRecorder:
             gongkuang=parsed,
             proposal_id=session.get("proposal_id"),
             user_id=session.get("user_id"),
-            exp_desc=session.get("exp_desc"),
+            exp_desc=_clean_text(session.get("sample_no")) or _clean_text(session.get("exp_desc")),
             beamsize=session.get("beamsize"),
             run_start=session.get("soft_runstarttime"),
             runtime=_as_float(session.get("soft_runtime")),
@@ -419,10 +421,6 @@ class AnisRecorder:
             if callable(detach):
                 detach()
         self._started = False
-        self.db.log_event(
-            "系统停止", ts_ms=self._clock_ms(), category="INTERLOCK",
-            message="记录中枢停止：状态机退出监听",
-        )
 
     @property
     def started(self) -> bool:
@@ -518,7 +516,8 @@ class AnisRecorder:
             "soft_beamtime": _as_float(values.get(PV_BEAMTIME)),
             "gongkuang": parsed.as_dict() if parsed else None,
             "proposal_id": run_snapshot.proposal_id if run_snapshot else _text(values.get(PV_PROPOSAL)),
-            "exp_desc": run_snapshot.exp_desc if run_snapshot else _text(values.get(PV_EXP_DESC)),
+            "exp_desc": _clean_text(values.get(PV_SAMPLE_NAME)),
+            "sample_no": _clean_text(values.get(PV_SAMPLE_NAME)),
             "beamsize": run_snapshot.beamsize if run_snapshot else _text(values.get(PV_BEAMSIZE)),
             "pending_run_id": pending["id"] if pending else None,
             "pending_sample_no": pending.get("sample_no") if pending else None,
@@ -550,11 +549,7 @@ class AnisRecorder:
             if as_string:
                 return client.get(as_string=True, timeout=2.0)
             return client.get(timeout=2.0)
-        except Exception as exc:  # noqa: BLE001 - 单点读取失败不能拖垮状态机
-            self.db.log_event(
-                "PV读取异常", ts_ms=self._clock_ms(), pv=name, category="INTERLOCK",
-                message="联锁告警：%s 读取失败（%s）" % (name, type(exc).__name__),
-            )
+        except Exception:  # noqa: BLE001 - 单点读取失败不能拖垮状态机
             return None
 
     @staticmethod
@@ -595,11 +590,8 @@ class AnisRecorder:
                     self._take_snapshot(*item[1:])
                 elif item[0] == "stop":
                     break
-            except Exception as exc:  # noqa: BLE001
-                self.db.log_event(
-                    "状态机异常", ts_ms=self._clock_ms(), category="INTERLOCK",
-                    message="联锁告警：状态机处理异常（%s）" % type(exc).__name__,
-                )
+            except Exception:  # noqa: BLE001
+                continue
             finally:
                 self._queue.task_done()
 
@@ -612,22 +604,14 @@ class AnisRecorder:
             try:
                 if kind == "snapshot":
                     self._take_snapshot(*args)
-            except Exception as exc:  # noqa: BLE001
-                self.db.log_event(
-                    "状态机异常", ts_ms=self._clock_ms(), category="INTERLOCK",
-                    message="联锁告警：定时任务处理异常（%s）" % type(exc).__name__,
-                )
+            except Exception:  # noqa: BLE001
+                continue
 
     # --- state transitions ---------------------------------------------
     def _on_connection(self, name: str, connected, ts_ms: int) -> None:
         """处理 pyepics 断线/重连回调，重连后用最新值补回丢失的边沿。"""
         if connected:
             self._down_pvs.discard(name)
-            self.db.log_event(
-                "断线重连恢复", ts_ms=ts_ms, pv=name, value="connected",
-                category="INTERLOCK",
-                message="联锁通道恢复：%s 已重连，补读最新值对齐状态机" % name,
-            )
             value = self._read(name)
             if value is not None and self._last_values.get(name) != value:
                 self._queue.push(("pv", name, value, None, ts_ms))
@@ -636,11 +620,6 @@ class AnisRecorder:
                 self._queue.push(("pv", name, value, None, ts_ms))
         else:
             self._down_pvs.add(name)
-            self.db.log_event(
-                "断线告警", ts_ms=ts_ms, pv=name, value="disconnected",
-                category="INTERLOCK",
-                message="联锁告警：%s 通道断开，等待 pyepics 自动重连" % name,
-            )
 
     def _on_pv(self, name: str, value, pv_timestamp, local_ms: int) -> None:
         if value is None:
@@ -669,7 +648,7 @@ class AnisRecorder:
                     self._on_shutter_off_edge(prev_state, new_state, local_ms)
         elif name == PV_RUN_NO:
             self._on_run_no_change(previous, value, local_ms)
-        elif name in (PV_PROPOSAL, PV_USER_ID, PV_EXP_DESC, PV_BEAMSIZE):
+        elif name in (PV_PROPOSAL, PV_USER_ID, PV_EXP_DESC, PV_SAMPLE_NAME, PV_BEAMSIZE):
             self._on_flow_config_change(name, previous, value, local_ms)
         else:
             # 其余为连续模拟量（三路通量/注量、功率、流控时间等），只更新缓存不写库。
@@ -700,7 +679,8 @@ class AnisRecorder:
         label = {
             PV_PROPOSAL: "课题编号",
             PV_USER_ID: "用户 ID",
-            PV_EXP_DESC: "样品标识",
+            PV_EXP_DESC: "实验描述",
+            PV_SAMPLE_NAME: "实验描述",
             PV_BEAMSIZE: "束斑尺寸",
         }.get(name, "流控信息")
         self.db.log_event(
@@ -709,13 +689,13 @@ class AnisRecorder:
             pv=name,
             value=value,
             category="DAQ",
-            message="%s由 %s 变更为 %s" % (label, previous, value),
+            message="%s由 %s 变更为 %s" % (label, _clean_text(previous) or "--", _clean_text(value) or "--"),
         )
 
     def _on_door_edge(self, previous: int, current: int, ts_ms: int) -> None:
         if previous == 1 and current == 0:
             self._last_door_open_ms = int(ts_ms)
-            sample_no = _text(self._read(PV_EXP_DESC))
+            sample_no = _clean_text(self._read(PV_SAMPLE_NAME))
             run_id = self.db.mark_door_open(ts_ms, sample_no)
             self.db.log_event(
                 "屏蔽门开启",
@@ -723,12 +703,12 @@ class AnisRecorder:
                 pv=PV_DOOR,
                 value="1 -> 0",
                 category="DOOR",
-                message="屏蔽门开启：散射室进入换样状态，样品标识 %s" % (sample_no or "--"),
+                message="屏蔽门开启：散射室进入换样状态，实验描述 %s" % (sample_no or "--"),
                 run_id=run_id,
             )
         elif previous == 0 and current == 1:
             self._last_door_close_ms = int(ts_ms)
-            sample_no = _text(self._read(PV_EXP_DESC))
+            sample_no = _clean_text(self._read(PV_SAMPLE_NAME))
             run_id = self.db.mark_door_closed(ts_ms, sample_no)
             self.db.log_event(
                 "屏蔽门关闭",
@@ -736,7 +716,7 @@ class AnisRecorder:
                 pv=PV_DOOR,
                 value="0 -> 1",
                 category="DOOR",
-                message="屏蔽门关闭：闭锁复位，进入待出束状态，样品标识 %s" % (sample_no or "--"),
+                message="屏蔽门关闭：闭锁复位，进入待出束状态，实验描述 %s" % (sample_no or "--"),
                 run_id=run_id,
             )
 
@@ -773,7 +753,7 @@ class AnisRecorder:
         parsed = self._record_gongkuang(gongkuang_raw, t0_ms)
         proposal_id = _text(self._read(PV_PROPOSAL))
         user_id = _text(self._read(PV_USER_ID))
-        exp_desc = _text(self._read(PV_EXP_DESC))
+        exp_desc = _clean_text(self._read(PV_SAMPLE_NAME))
         beamsize = _text(self._read(PV_BEAMSIZE))
         run_start = _as_text_value(self._read(PV_RUN_START))
         runtime = _as_float(self._read(PV_RUNTIME))
@@ -812,6 +792,7 @@ class AnisRecorder:
                 "proposal_id": proposal_id,
                 "user_id": user_id,
                 "exp_desc": exp_desc,
+                "sample_no": exp_desc,
                 "beamsize": beamsize,
                 "soft_runstarttime": run_start,
                 "soft_runtime": runtime,

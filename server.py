@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import csv
 import io
-import json
 import os
 import socket
 import sys
@@ -43,6 +42,7 @@ from recorder import (
     PV_RUN_END,
     PV_RUN_START,
     PV_RUNTIME,
+    PV_SAMPLE_NAME,
     PV_SHUTTER_OFF,
     PV_SHUTTER_ON,
     PV_TOTAL_A,
@@ -69,7 +69,8 @@ PV_DEFS = [
     ("ctrl_stat", "流控状态", PV_CTRL_STAT),
     ("proposal_id", "课题编号", PV_PROPOSAL),
     ("user_id", "用户 ID", PV_USER_ID),
-    ("exp_desc", "样品标识", PV_EXP_DESC),
+    ("exp_desc", "实验描述", PV_EXP_DESC),
+    ("sample_name", "流控样品名称", PV_SAMPLE_NAME),
     ("beamsize", "束斑尺寸", PV_BEAMSIZE),
     # 流控时间
     ("soft_runstarttime", "流控开始时间", PV_RUN_START),
@@ -125,7 +126,7 @@ def ms_to_text(value) -> str:
         return ""
     try:
         stamp = datetime.fromtimestamp(int(value) / 1000.0, tz=timezone.utc).astimezone()
-        return stamp.strftime("%Y-%m-%d %H:%M:%S.") + "%03d" % (int(value) % 1000)
+        return stamp.strftime("%Y-%m-%d %H:%M:%S")
     except (TypeError, ValueError, OSError):
         return str(value)
 
@@ -218,8 +219,8 @@ class AppState:
             "power_kw": snapshot.get("power_kw"),
             "proposal_id": snapshot.get("proposal_id") or values.get("proposal_id"),
             "user_id": snapshot.get("user_id") or values.get("user_id"),
-            "exp_desc": snapshot.get("exp_desc") or values.get("exp_desc"),
-            "sample_no": snapshot.get("exp_desc") or values.get("exp_desc"),
+            "exp_desc": snapshot.get("exp_desc"),
+            "sample_no": snapshot.get("sample_no"),
             "beamsize": snapshot.get("beamsize") or values.get("beamsize"),
             "soft_runstarttime": snapshot.get("soft_runstarttime") or values.get("soft_runstarttime"),
             "soft_runendtime": snapshot.get("soft_runendtime") or values.get("soft_runendtime"),
@@ -258,20 +259,11 @@ STATE = AppState()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    connected = STATE.start()
-    STATE.db.log_event(
-        "Web服务启动",
-        category="INTERLOCK",
-        message="Web 服务已启动：监听 0.0.0.0:%d，EPICS 只读通道%s"
-                % (PORT, "全部连通" if connected else "部分未连通，等待自动重连"),
-    )
+    STATE.start()
     try:
         yield
     finally:
         STATE.stop()
-        STATE.db.log_event(
-            "Web服务停止", category="INTERLOCK", message="Web 服务已停止监听"
-        )
 
 
 app = FastAPI(title="ANIS BL11 By-Shutter Recorder", lifespan=lifespan)
@@ -319,11 +311,6 @@ def api_logs(
 @app.post("/api/logs/clear")
 def api_logs_clear():
     removed = STATE.db.clear_logs()
-    STATE.db.log_event(
-        "日志清空",
-        category="CONFIG",
-        message="操作员清空了审计日志（保留 Run 台账）",
-    )
     return {"ok": True, "removed": removed}
 
 
@@ -352,11 +339,6 @@ def api_settings(payload: SettingsPayload):
     if not updates:
         return {"ok": True, "settings": STATE.db.get_settings()}
     settings = STATE.db.update_settings(updates)
-    STATE.db.log_event(
-        "配置更新",
-        detail=json.dumps(updates, ensure_ascii=False),
-        value=json.dumps(updates, ensure_ascii=False),
-    )
     return {"ok": True, "settings": settings}
 
 
