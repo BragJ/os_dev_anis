@@ -4,8 +4,7 @@ __pycache__/
 *.pyc
 
 # 本地数据库与运行输出
-data/*.db*
-data/server.out
+data/
 logs/
 
 # 导出文件

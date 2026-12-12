@@ -27,33 +27,69 @@ PV_SHUTTER_OFF = "EXP_TB_SH:Shtr11:SHTRRSH_OFF:SW:bi"
 PV_GONGKUANG = "EXP_IB1_ANIS:proton:gongkuang1:ai"
 PV_RUN_NO = "EXP_IB1_ANIS:SOFT:run_no"
 PV_PROPOSAL = "EXP_IB1_ANIS:SOFT:proposal_id"
+PV_USER_ID = "EXP_IB1_ANIS:SOFT:user_id"
 PV_EXP_DESC = "EXP_IB1_ANIS:SOFT:exp_desc"
 PV_BEAMSIZE = "EXP_IB1_ANIS:SOFT:beamsize"
-PV_TOTAL = "EXP_IB1_ANIS:proton:CalcTotalA:ai"
+PV_RUN_START = "EXP_IB1_ANIS:SOFT:runstarttime"
+PV_RUN_END = "EXP_IB1_ANIS:SOFT:runendtime"
+PV_RUNTIME = "EXP_IB1_ANIS:SOFT:runtime"
+PV_BEAMTIME = "EXP_IB1_ANIS:SOFT:beamtime"
 PV_CTRL_STAT = "EXP_IB1_ANIS:SOFT:ctrl_stat"
 PV_MAGNET = "EXP_IB1_ANIS:PSC:BPS01:PwrSt:StaStp"
 PV_POWER = "EXP_TB_HC:WR:PBMonitor:ProtonPower3"
-PV_FISSION = "EXP_IB1_ANIS:RC1:AuSn:SIGN:ai"
-PV_FLUX = "EXP_IB1_ANIS:proton:CalcA:ai"
+PV_FLUX_A = "EXP_IB1_ANIS:proton:CalcA:ai"
+PV_FLUX_B = "EXP_IB1_ANIS:proton:CalcB:ai"
+PV_FLUX_C = "EXP_IB1_ANIS:proton:CalcC:ai"
+PV_TOTAL_A = "EXP_IB1_ANIS:proton:CalcTotalA:ai"
+PV_TOTAL_B = "EXP_IB1_ANIS:proton:CalcTotalB:ai"
+PV_TOTAL_C = "EXP_IB1_ANIS:proton:CalcTotalC:ai"
 
 EDGE_PVS = {PV_DOOR, PV_SHUTTER_ON, PV_SHUTTER_OFF}
+
+FLUX_PVS = (PV_FLUX_A, PV_FLUX_B, PV_FLUX_C)
+TOTAL_PVS = (PV_TOTAL_A, PV_TOTAL_B, PV_TOTAL_C)
+FLOW_TIME_PVS = (PV_RUN_START, PV_RUN_END, PV_RUNTIME, PV_BEAMTIME)
+
+# 连续模拟量：数值波动绝不写入 audit_logs（仅进缓存/快照，防刷屏）
+CONTINUOUS_PVS = set(FLUX_PVS) | set(TOTAL_PVS) | {PV_POWER, PV_RUNTIME, PV_BEAMTIME}
+
 MONITORED_PVS = (
     PV_DOOR,
     PV_SHUTTER_ON,
     PV_SHUTTER_OFF,
-    PV_GONGKUANG,
+    PV_MAGNET,
     PV_RUN_NO,
+    PV_CTRL_STAT,
     PV_PROPOSAL,
+    PV_USER_ID,
     PV_EXP_DESC,
     PV_BEAMSIZE,
-    PV_TOTAL,
-    PV_CTRL_STAT,
-    PV_MAGNET,
+    PV_RUN_START,
+    PV_RUN_END,
+    PV_RUNTIME,
+    PV_BEAMTIME,
+    PV_GONGKUANG,
     PV_POWER,
-    PV_FISSION,
-    PV_FLUX,
+    PV_FLUX_A,
+    PV_FLUX_B,
+    PV_FLUX_C,
+    PV_TOTAL_A,
+    PV_TOTAL_B,
+    PV_TOTAL_C,
 )
-SNAPSHOT_PVS = (PV_RUN_NO, PV_GONGKUANG, PV_PROPOSAL, PV_EXP_DESC, PV_BEAMSIZE, PV_TOTAL)
+SNAPSHOT_PVS = (
+    PV_RUN_NO,
+    PV_GONGKUANG,
+    PV_PROPOSAL,
+    PV_USER_ID,
+    PV_EXP_DESC,
+    PV_BEAMSIZE,
+    PV_RUNTIME,
+    PV_BEAMTIME,
+    PV_TOTAL_A,
+    PV_TOTAL_B,
+    PV_TOTAL_C,
+)
 
 
 def _as_state(value) -> int | None:
@@ -136,14 +172,41 @@ class RunSnapshot:
     gongkuang_raw: str | None
     gongkuang: Gongkuang | None
     proposal_id: str | None
+    user_id: str | None
     exp_desc: str | None
     beamsize: str | None
-    fluence_start: float | None
+    run_start: str | None
+    runtime: float | None
+    beamtime: float | None
+    fluence_a: float | None
+    fluence_b: float | None
+    fluence_c: float | None
     taken_ms: int
 
 
+def _as_text_value(value) -> str | None:
+    """流控时间等 TEXT 型 PV 统一转字符串，避免浮点尾巴。"""
+    if value is None:
+        return None
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    text = str(value).strip()
+    return text or None
+
+
+def shutter_is_open(shutter_on, shutter_off) -> bool:
+    """中子开关开启态：SHTR_ON=1 且 SHTRRSH_OFF=0。
+
+    两个 PV 是彼此独立的限位状态量，而不是互补的一对脉冲信号：
+    - SHTR_ON=1 表示开启限位到位；
+    - SHTRRSH_OFF=1 表示关闭限位到位；
+    两者同时为 0 属于动作过渡态，此时沿用“未开启”判定。
+    """
+    return _as_state(shutter_on) == 1 and _as_state(shutter_off) == 0
+
+
 class AnisRecorder:
-    """屏蔽门联锁 + 双快门脉冲状态机。"""
+    """屏蔽门联锁 + 中子开关双脉冲状态机（只读）。"""
 
     def __init__(
         self,
@@ -168,8 +231,12 @@ class AnisRecorder:
         self._clients: dict[str, object] = {}
         self._last_values: dict[str, object] = {}
         self._last_gongkuang_fp: tuple | None = None
+        self._last_gongkuang: Gongkuang | None = None
         self._previous_run_no: float | None = None
         self._active_run: dict | None = None
+        self._down_pvs: set[str] = set()
+        self._last_door_open_ms: int | None = None
+        self._last_door_close_ms: int | None = None
 
         self._queue = _SignalQueue()
         self._heap: list[tuple[float, int, str, tuple]] = []
@@ -203,26 +270,140 @@ class AnisRecorder:
             if value is not None:
                 self._last_values[name] = value
         self._previous_run_no = _as_float(self._last_values.get(PV_RUN_NO))
+        self._seed_door_timestamps()
         if self._last_values.get(PV_GONGKUANG) is not None:
             parsed = parse_gongkuang(self._last_values[PV_GONGKUANG])
             self._last_gongkuang_fp = parsed.fingerprint()
+            self._last_gongkuang = parsed
 
         self._started = True
         for name, client in self._clients.items():
             client.add_callback(self._make_callback(name))
 
+        self._restore_pending_session()
+        self._adopt_running_shutter()
+
         self.db.log_event(
-            "状态机初始化",
+            "系统启动",
             ts_ms=self._clock_ms(),
-            detail=json.dumps(
-                {
-                    "connected": all_connected,
-                    "baseline": {key: _text(value) for key, value in baseline.items()},
-                },
-                ensure_ascii=False,
-            ),
+            category="INTERLOCK",
+            message="记录中枢启动：%d/%d 个只读 PV 已连通，状态机进入监听"
+                    % (sum(1 for v in baseline.values() if v is not None), len(baseline)),
         )
         return all_connected
+
+    def _seed_door_timestamps(self) -> None:
+        """启动时从库中最近一次 Run 回填门时间戳，避免重启后快照丢失。
+
+        门 PV 的边沿只会在服务运行期间被捕获；重启后若现场既不动作、
+        也尚未进入建单阶段，则用最近一条 Run 的历史门时间作为最近值。
+        """
+        try:
+            latest = self.db.latest_run()
+        except Exception as exc:  # noqa: BLE001
+            self.db.log_event(
+                "门时间回填失败", category="INTERLOCK",
+                message="联锁告警：启动回填屏蔽门时间失败（%s）" % type(exc).__name__,
+            )
+            return
+        if not latest:
+            return
+        open_ms = latest.get("door_open_ms")
+        close_ms = latest.get("door_close_ms")
+        self._last_door_open_ms = int(open_ms) if open_ms is not None else None
+        self._last_door_close_ms = int(close_ms) if close_ms is not None else None
+
+    def _pending_door_snapshot(self) -> tuple[int | None, int | None]:
+        """返回本次建单应写入的最近一次「门开 / 门关」时间戳。
+
+        优先使用运行期间捕获的边沿缓存；缓存缺失时回退到库中尚无 t0 的
+        待建单行（门边沿会先于快门打开写入同一行），最后回退到最近 Run。
+        """
+        open_ms, close_ms = self._last_door_open_ms, self._last_door_close_ms
+        if open_ms is not None and close_ms is not None:
+            return open_ms, close_ms
+        pending = self.db.pending_run()
+        if pending:
+            if open_ms is None and pending.get("door_open_ms") is not None:
+                open_ms = int(pending["door_open_ms"])
+            if close_ms is None and pending.get("door_close_ms") is not None:
+                close_ms = int(pending["door_close_ms"])
+        return open_ms, close_ms
+
+    def _restore_pending_session(self) -> None:
+        """服务重启后恢复未结单的「出束辐照中」会话上下文。"""
+        try:
+            session = self.db.open_irradiation_session()
+        except Exception as exc:  # noqa: BLE001
+            self.db.log_event(
+                "会话恢复失败", category="INTERLOCK",
+                message="联锁告警：未结单会话恢复失败（%s）" % type(exc).__name__,
+            )
+            return
+        if session is None:
+            return
+
+        parsed = parse_gongkuang(self._last_values.get(PV_GONGKUANG))
+        snapshot = RunSnapshot(
+            run_no=_as_float(session.get("run_no")),
+            gongkuang_raw=session.get("gongkuang_raw"),
+            gongkuang=parsed,
+            proposal_id=session.get("proposal_id"),
+            user_id=session.get("user_id"),
+            exp_desc=session.get("exp_desc"),
+            beamsize=session.get("beamsize"),
+            run_start=session.get("soft_runstarttime"),
+            runtime=_as_float(session.get("soft_runtime")),
+            beamtime=_as_float(session.get("soft_beamtime")),
+            fluence_a=_as_float(session.get("fluence_a")),
+            fluence_b=_as_float(session.get("fluence_b")),
+            fluence_c=_as_float(session.get("fluence_c")),
+            taken_ms=session.get("t0_ms"),
+        )
+        self._active_run = {
+            "t0_ms": int(session["t0_ms"]),
+            "snapshot": snapshot,
+            "run_id": int(session["id"]),
+            "restored": True,
+        }
+        self._previous_run_no = _as_float(session.get("run_no"))
+        self.db.mark_session_recovered(int(session["id"]))
+        self.db.log_event(
+            "会话恢复",
+            ts_ms=self._clock_ms(),
+            pv=PV_RUN_NO,
+            value=session.get("run_no"),
+            category="SHUTTER",
+            message="服务重启恢复出束会话：Run #%s，样品 %s，t0 沿用历史记录，继续累计计时与注量"
+                    % ("--" if session.get("run_no") is None else int(session["run_no"]),
+                       session.get("sample_no") or "--"),
+            run_id=int(session["id"]),
+        )
+
+    def _adopt_running_shutter(self) -> None:
+        """启动时若现场已开束，则立即进入出束态，而不是等下一次上升沿。
+
+        服务重启期间 SHTR_ON 可能一直是 1，回调不会产生 0→1 边沿；若不在此
+        补判，界面会长期误显示为停束，计时也不会启动。
+        """
+        if not shutter_is_open(self._last_values.get(PV_SHUTTER_ON),
+                               self._last_values.get(PV_SHUTTER_OFF)):
+            return
+        if self._active_run is not None:
+            return  # 已由 _restore_pending_session 恢复未结单会话
+
+        ts_ms = self._clock_ms()
+        self._active_run = {"t0_ms": ts_ms, "snapshot": None, "run_id": None, "adopted": True}
+        self._schedule_snapshot(ts_ms)
+        self.db.log_event(
+            "启动识别开束",
+            ts_ms=ts_ms,
+            pv=PV_SHUTTER_ON,
+            value="1",
+            category="SHUTTER",
+            message="服务启动检测到中子开关已处于开启态（SHTR_ON=1 / SHTRRSH_OFF=0），"
+                    "立即进入出束辐照中并建立计时",
+        )
 
     def stop(self, timeout: float = 2.0) -> None:
         if not self._started:
@@ -238,7 +419,10 @@ class AnisRecorder:
             if callable(detach):
                 detach()
         self._started = False
-        self.db.log_event("状态机停止", ts_ms=self._clock_ms())
+        self.db.log_event(
+            "系统停止", ts_ms=self._clock_ms(), category="INTERLOCK",
+            message="记录中枢停止：状态机退出监听",
+        )
 
     @property
     def started(self) -> bool:
@@ -260,13 +444,14 @@ class AnisRecorder:
         door = _as_state(values.get(PV_DOOR))
         shutter_on = _as_state(values.get(PV_SHUTTER_ON))
         shutter_off = _as_state(values.get(PV_SHUTTER_OFF))
+        shutter_open = shutter_is_open(shutter_on, shutter_off)
         active = self._active_run or {}
         run_snapshot: RunSnapshot | None = active.get("snapshot")
         t0_ms = active.get("t0_ms")
 
         if door == 0:
             phase = "换样中"
-        elif active and run_snapshot is not None:
+        elif shutter_open:
             phase = "出束辐照中"
         else:
             phase = "闭锁待命"
@@ -276,11 +461,20 @@ class AnisRecorder:
         if t0_ms is not None:
             elapsed_s = max(0.0, (now_ms - int(t0_ms)) / 1000.0)
 
-        ing_total = _as_float(values.get(PV_TOTAL))
-        start_total = run_snapshot.fluence_start if run_snapshot else None
-        delta_total = None
-        if ing_total is not None and start_total is not None:
-            delta_total = ing_total - start_total
+        fluence = {
+            "a": _as_float(values.get(PV_TOTAL_A)),
+            "b": _as_float(values.get(PV_TOTAL_B)),
+            "c": _as_float(values.get(PV_TOTAL_C)),
+        }
+        start_fluence = {
+            "a": run_snapshot.fluence_a if run_snapshot else None,
+            "b": run_snapshot.fluence_b if run_snapshot else None,
+            "c": run_snapshot.fluence_c if run_snapshot else None,
+        }
+        delta_fluence = {}
+        for channel in ("a", "b", "c"):
+            end, start = fluence[channel], start_fluence[channel]
+            delta_fluence[channel] = (end - start) if (end is not None and start is not None) else None
 
         parsed = run_snapshot.gongkuang if run_snapshot else None
         if parsed is None and values.get(PV_GONGKUANG) is not None:
@@ -294,19 +488,34 @@ class AnisRecorder:
             "door_text": {0: "OPEN", 1: "CLOSED"}.get(door),
             "shutter_on": shutter_on,
             "shutter_off": shutter_off,
-            "shutter_text": "OPEN" if shutter_on == 1 else "CLOSED",
+            "shtr_on": 1 if shutter_on == 1 else 0,
+            "shtr_off": 1 if shutter_off == 1 else 0,
+            "shutter_open": shutter_open,
+            "shutter_text": "OPEN" if shutter_open else "CLOSED",
             "t0_ms": t0_ms,
             "elapsed_s": round(elapsed_s, 3),
             "run_no": run_snapshot.run_no if run_snapshot else _as_float(values.get(PV_RUN_NO)),
             "run_no_live": _as_float(values.get(PV_RUN_NO)),
-            "fluence_total": ing_total,
-            "fluence_start": start_total,
-            "fluence_delta": delta_total,
-            "flux": _as_float(values.get(PV_FLUX)),
-            "fission": _as_float(values.get(PV_FISSION)),
+            "flux_a": _as_float(values.get(PV_FLUX_A)),
+            "flux_b": _as_float(values.get(PV_FLUX_B)),
+            "flux_c": _as_float(values.get(PV_FLUX_C)),
+            "fluence_a": fluence["a"],
+            "fluence_b": fluence["b"],
+            "fluence_c": fluence["c"],
+            "fluence_start_a": start_fluence["a"],
+            "fluence_start_b": start_fluence["b"],
+            "fluence_start_c": start_fluence["c"],
+            "fluence_delta_a": delta_fluence["a"],
+            "fluence_delta_b": delta_fluence["b"],
+            "fluence_delta_c": delta_fluence["c"],
             "power_kw": _as_float(values.get(PV_POWER)),
             "ctrl_stat": _text(values.get(PV_CTRL_STAT)),
             "magnet": _as_state(values.get(PV_MAGNET)),
+            "user_id": _text(values.get(PV_USER_ID)),
+            "soft_runstarttime": _as_text_value(values.get(PV_RUN_START)),
+            "soft_runendtime": _as_text_value(values.get(PV_RUN_END)),
+            "soft_runtime": _as_float(values.get(PV_RUNTIME)),
+            "soft_beamtime": _as_float(values.get(PV_BEAMTIME)),
             "gongkuang": parsed.as_dict() if parsed else None,
             "proposal_id": run_snapshot.proposal_id if run_snapshot else _text(values.get(PV_PROPOSAL)),
             "exp_desc": run_snapshot.exp_desc if run_snapshot else _text(values.get(PV_EXP_DESC)),
@@ -324,6 +533,10 @@ class AnisRecorder:
             if self._stop.is_set():
                 return
             value = kwargs.get("value", kwargs.get("char_value"))
+            # pv.connect 回调：len(kwargs)==1 且带 conn 字段（pyepics 断线重连）
+            if "conn" in kwargs:
+                self._queue.push(("conn", name, kwargs.get("conn"), self._clock_ms()))
+                return
             self._queue.push(("pv", name, value, kwargs.get("timestamp"), self._clock_ms()))
 
         return callback
@@ -339,7 +552,8 @@ class AnisRecorder:
             return client.get(timeout=2.0)
         except Exception as exc:  # noqa: BLE001 - 单点读取失败不能拖垮状态机
             self.db.log_event(
-                "PV读取异常", ts_ms=self._clock_ms(), pv=name, detail=repr(exc)
+                "PV读取异常", ts_ms=self._clock_ms(), pv=name, category="INTERLOCK",
+                message="联锁告警：%s 读取失败（%s）" % (name, type(exc).__name__),
             )
             return None
 
@@ -375,13 +589,16 @@ class AnisRecorder:
             try:
                 if item[0] == "pv":
                     self._on_pv(*item[1:])
+                elif item[0] == "conn":
+                    self._on_connection(*item[1:])
                 elif item[0] == "snapshot":
                     self._take_snapshot(*item[1:])
                 elif item[0] == "stop":
                     break
             except Exception as exc:  # noqa: BLE001
                 self.db.log_event(
-                    "状态机异常", ts_ms=self._clock_ms(), detail=repr(exc)
+                    "状态机异常", ts_ms=self._clock_ms(), category="INTERLOCK",
+                    message="联锁告警：状态机处理异常（%s）" % type(exc).__name__,
                 )
             finally:
                 self._queue.task_done()
@@ -397,22 +614,50 @@ class AnisRecorder:
                     self._take_snapshot(*args)
             except Exception as exc:  # noqa: BLE001
                 self.db.log_event(
-                    "状态机异常", ts_ms=self._clock_ms(), detail=repr(exc)
+                    "状态机异常", ts_ms=self._clock_ms(), category="INTERLOCK",
+                    message="联锁告警：定时任务处理异常（%s）" % type(exc).__name__,
                 )
 
     # --- state transitions ---------------------------------------------
+    def _on_connection(self, name: str, connected, ts_ms: int) -> None:
+        """处理 pyepics 断线/重连回调，重连后用最新值补回丢失的边沿。"""
+        if connected:
+            self._down_pvs.discard(name)
+            self.db.log_event(
+                "断线重连恢复", ts_ms=ts_ms, pv=name, value="connected",
+                category="INTERLOCK",
+                message="联锁通道恢复：%s 已重连，补读最新值对齐状态机" % name,
+            )
+            value = self._read(name)
+            if value is not None and self._last_values.get(name) != value:
+                self._queue.push(("pv", name, value, None, ts_ms))
+            elif value is not None:
+                # 无变化，用重放值补一次单调检查
+                self._queue.push(("pv", name, value, None, ts_ms))
+        else:
+            self._down_pvs.add(name)
+            self.db.log_event(
+                "断线告警", ts_ms=ts_ms, pv=name, value="disconnected",
+                category="INTERLOCK",
+                message="联锁告警：%s 通道断开，等待 pyepics 自动重连" % name,
+            )
+
     def _on_pv(self, name: str, value, pv_timestamp, local_ms: int) -> None:
         if value is None:
             return
         previous = self._last_values.get(name)
-        if previous == value:
+        if previous == value and name not in EDGE_PVS:
+            if name in CONTINUOUS_PVS:
+                self._last_values[name] = value
             return
+        if previous == value:
+            # 边沿 PV 值未变时仍需比较状态，避免重连后首帧被吞
+            if _as_state(previous) == _as_state(value):
+                return
 
         if name == PV_GONGKUANG:
             self._record_gongkuang(value, local_ms)
-            self._log_value_change(name, previous, value, local_ms)
         elif name in EDGE_PVS:
-            self._log_value_change(name, previous, value, local_ms)
             prev_state = _as_state(previous)
             new_state = _as_state(value)
             if prev_state is not None and new_state is not None and prev_state != new_state:
@@ -422,49 +667,76 @@ class AnisRecorder:
                     self._on_shutter_on_edge(prev_state, new_state, local_ms)
                 elif name == PV_SHUTTER_OFF:
                     self._on_shutter_off_edge(prev_state, new_state, local_ms)
+        elif name == PV_RUN_NO:
+            self._on_run_no_change(previous, value, local_ms)
+        elif name in (PV_PROPOSAL, PV_USER_ID, PV_EXP_DESC, PV_BEAMSIZE):
+            self._on_flow_config_change(name, previous, value, local_ms)
         else:
-            self._log_value_change(name, previous, value, local_ms)
-            if name == PV_RUN_NO:
-                self.db.log_event(
-                    "Run号变化",
-                    ts_ms=local_ms,
-                    pv=name,
-                    value=value,
-                    detail="%r -> %r" % (previous, value),
-                )
+            # 其余为连续模拟量（三路通量/注量、功率、流控时间等），只更新缓存不写库。
+            pass
 
         self._last_values[name] = value
 
-    def _log_value_change(self, name: str, previous, value, ts_ms: int) -> None:
-        event = "PV边沿变化" if name in EDGE_PVS else "PV值变化"
+    def _on_run_no_change(self, previous, value, ts_ms: int) -> None:
+        old_no = _as_float(previous)
+        new_no = _as_float(value)
+        if new_no is None:
+            return
+        if old_no is not None and new_no <= old_no:
+            return  # 只有递增才代表新的流控 Run 锁定
         self.db.log_event(
-            event,
+            "流控 Run 锁定",
+            ts_ms=ts_ms,
+            pv=PV_RUN_NO,
+            value=value,
+            category="DAQ",
+            message="流控 Run 号递增锁定：%s → %s"
+                    % ("--" if old_no is None else int(old_no), int(new_no)),
+        )
+
+    def _on_flow_config_change(self, name: str, previous, value, ts_ms: int) -> None:
+        if previous is None or value is None:
+            return
+        label = {
+            PV_PROPOSAL: "课题编号",
+            PV_USER_ID: "用户 ID",
+            PV_EXP_DESC: "样品标识",
+            PV_BEAMSIZE: "束斑尺寸",
+        }.get(name, "流控信息")
+        self.db.log_event(
+            "%s变更" % label,
             ts_ms=ts_ms,
             pv=name,
             value=value,
-            detail="%r -> %r" % (previous, value),
+            category="DAQ",
+            message="%s由 %s 变更为 %s" % (label, previous, value),
         )
 
     def _on_door_edge(self, previous: int, current: int, ts_ms: int) -> None:
         if previous == 1 and current == 0:
-            run_id = self.db.mark_door_open(ts_ms)
+            self._last_door_open_ms = int(ts_ms)
+            sample_no = _text(self._read(PV_EXP_DESC))
+            run_id = self.db.mark_door_open(ts_ms, sample_no)
             self.db.log_event(
                 "屏蔽门开启",
                 ts_ms=ts_ms,
                 pv=PV_DOOR,
                 value="1 -> 0",
-                detail="开门，Run 状态置为换样中",
+                category="DOOR",
+                message="屏蔽门开启：散射室进入换样状态，样品标识 %s" % (sample_no or "--"),
                 run_id=run_id,
             )
         elif previous == 0 and current == 1:
-            sample_no = self.db.bump_sample_no(ts_ms)
+            self._last_door_close_ms = int(ts_ms)
+            sample_no = _text(self._read(PV_EXP_DESC))
             run_id = self.db.mark_door_closed(ts_ms, sample_no)
             self.db.log_event(
                 "屏蔽门关闭",
                 ts_ms=ts_ms,
                 pv=PV_DOOR,
                 value="0 -> 1",
-                detail="关门，样品号自动更新为 %s，Run 状态置为待出束" % sample_no,
+                category="DOOR",
+                message="屏蔽门关闭：闭锁复位，进入待出束状态，样品标识 %s" % (sample_no or "--"),
                 run_id=run_id,
             )
 
@@ -477,7 +749,9 @@ class AnisRecorder:
                 ts_ms=ts_ms,
                 pv=PV_SHUTTER_ON,
                 value="0 -> 1",
-                detail="建单 t0，%.0f ms 后锁定 Run 快照" % (self._delayed_read_s * 1000),
+                category="SHUTTER",
+                message="中子开关开启（t0）：建立 Run 记录，%.0f ms 后锁定样品与工况快照"
+                        % (self._delayed_read_s * 1000),
             )
         elif previous == 1 and current == 0:
             self.db.log_event(
@@ -485,7 +759,8 @@ class AnisRecorder:
                 ts_ms=ts_ms,
                 pv=PV_SHUTTER_ON,
                 value="1 -> 0",
-                detail="仅记录脉冲回落，不结束 Run",
+                category="SHUTTER",
+                message="中子开关开启脉冲回落：开启限位复位，Run 是否结束以关闭限位 SHTRRSH_OFF=1 为准",
             )
 
     def _take_snapshot(self, t0_ms: int) -> None:
@@ -497,18 +772,31 @@ class AnisRecorder:
         gongkuang_raw = _text(self._read(PV_GONGKUANG))
         parsed = self._record_gongkuang(gongkuang_raw, t0_ms)
         proposal_id = _text(self._read(PV_PROPOSAL))
+        user_id = _text(self._read(PV_USER_ID))
         exp_desc = _text(self._read(PV_EXP_DESC))
         beamsize = _text(self._read(PV_BEAMSIZE))
-        fluence_start = _as_float(self._read(PV_TOTAL))
+        run_start = _as_text_value(self._read(PV_RUN_START))
+        runtime = _as_float(self._read(PV_RUNTIME))
+        beamtime = _as_float(self._read(PV_BEAMTIME))
+        fluence_a = _as_float(self._read(PV_TOTAL_A))
+        fluence_b = _as_float(self._read(PV_TOTAL_B))
+        fluence_c = _as_float(self._read(PV_TOTAL_C))
+        door_open_ms, door_close_ms = self._pending_door_snapshot()
 
         snapshot = RunSnapshot(
             run_no=run_no,
             gongkuang_raw=gongkuang_raw,
             gongkuang=parsed,
             proposal_id=proposal_id,
+            user_id=user_id,
             exp_desc=exp_desc,
             beamsize=beamsize,
-            fluence_start=fluence_start,
+            run_start=run_start,
+            runtime=runtime,
+            beamtime=beamtime,
+            fluence_a=fluence_a,
+            fluence_b=fluence_b,
+            fluence_c=fluence_c,
             taken_ms=t0_ms,
         )
         active["snapshot"] = snapshot
@@ -524,9 +812,17 @@ class AnisRecorder:
                 "magnet": parsed.magnet if parsed else None,
                 "power_kw": parsed.power_kw if parsed else None,
                 "proposal_id": proposal_id,
+                "user_id": user_id,
                 "exp_desc": exp_desc,
                 "beamsize": beamsize,
-                "fluence_start": fluence_start,
+                "soft_runstarttime": run_start,
+                "soft_runtime": runtime,
+                "soft_beamtime": beamtime,
+                "door_open_ms": door_open_ms,
+                "door_close_ms": door_close_ms,
+                "fluence_a": fluence_a,
+                "fluence_b": fluence_b,
+                "fluence_c": fluence_c,
             },
         )
         active["run_id"] = run_id
@@ -535,29 +831,38 @@ class AnisRecorder:
             ts_ms=t0_ms,
             pv=PV_RUN_NO,
             value=run_no,
-            detail=json.dumps(
-                {
-                    "run_id": run_id,
-                    "gongkuang": parsed.as_dict() if parsed else None,
-                    "proposal_id": proposal_id,
-                    "exp_desc": exp_desc,
-                    "beamsize": beamsize,
-                    "fluence_start": fluence_start,
-                },
-                ensure_ascii=False,
-            ),
+            category="SHUTTER",
+            message="Run #%s 快照锁定：样品 %s，课题 %s，孔道 %s，束斑 %s，A/B/C 初始注量 %s / %s / %s"
+                    % ("--" if run_no is None else int(run_no), exp_desc or "--",
+                       proposal_id or "--", parsed.channel_label if parsed else "--",
+                       beamsize or "--",
+                       "--" if fluence_a is None else round(fluence_a, 3),
+                       "--" if fluence_b is None else round(fluence_b, 3),
+                       "--" if fluence_c is None else round(fluence_c, 3)),
             run_id=run_id,
         )
 
     def _on_shutter_off_edge(self, previous: int, current: int, ts_ms: int) -> None:
         if not (previous == 0 and current == 1):
             return
+        # 关闭限位到位时，开启限位应已复位；用原始 PV 复判，避免双脉冲不同步造成误结单
+        if _as_state(self._last_values.get(PV_SHUTTER_ON)) == 1:
+            self.db.log_event(
+                "关闭限位忽略",
+                ts_ms=ts_ms,
+                pv=PV_SHUTTER_OFF,
+                value="0 -> 1",
+                category="INTERLOCK",
+                message="联锁告警：关闭限位到位但开启限位仍为 1，判定为动作过渡，暂不结单",
+            )
+            return
         self.db.log_event(
             "Shutter关闭 t1",
             ts_ms=ts_ms,
             pv=PV_SHUTTER_OFF,
             value="0 -> 1",
-            detail="结单 t1",
+            category="SHUTTER",
+            message="中子开关关闭（t1）：准备结单并归档 Run",
         )
         active = self._active_run
         if active is None:
@@ -565,7 +870,8 @@ class AnisRecorder:
                 "结单忽略",
                 ts_ms=ts_ms,
                 pv=PV_SHUTTER_OFF,
-                detail="没有有效的 t0，拒绝归档",
+                category="INTERLOCK",
+                message="联锁告警：收到中子开关关闭脉冲但没有有效 t0，拒绝归档",
             )
             return
 
@@ -573,14 +879,24 @@ class AnisRecorder:
         if active.get("snapshot") is None:
             self._take_snapshot(t0_ms)
         snapshot: RunSnapshot | None = active.get("snapshot")
-        fluence_end = _as_float(self._read(PV_TOTAL))
         run_no_t1 = _as_float(self._read(PV_RUN_NO))
         duration_s = (ts_ms - t0_ms) / 1000.0
         run_no_t0 = snapshot.run_no if snapshot else None
-        fluence_start = snapshot.fluence_start if snapshot else None
-        fluence_delta = None
-        if fluence_start is not None and fluence_end is not None:
-            fluence_delta = fluence_end - fluence_start
+
+        fluence_end = {
+            "a": _as_float(self._read(PV_TOTAL_A)),
+            "b": _as_float(self._read(PV_TOTAL_B)),
+            "c": _as_float(self._read(PV_TOTAL_C)),
+        }
+        fluence_start = {
+            "a": snapshot.fluence_a if snapshot else None,
+            "b": snapshot.fluence_b if snapshot else None,
+            "c": snapshot.fluence_c if snapshot else None,
+        }
+        fluence_delta = {}
+        for channel in ("a", "b", "c"):
+            end, start = fluence_end[channel], fluence_start[channel]
+            fluence_delta[channel] = (end - start) if (end is not None and start is not None) else None
 
         incremented = (
             run_no_t0 is not None
@@ -600,7 +916,8 @@ class AnisRecorder:
                 "归档失败",
                 ts_ms=ts_ms,
                 pv=PV_SHUTTER_OFF,
-                detail="缺少 Run 记录",
+                category="INTERLOCK",
+                message="联锁告警：缺少对应 Run 记录，归档失败",
             )
             self._active_run = None
             return
@@ -609,28 +926,29 @@ class AnisRecorder:
             run_id,
             ts_ms,
             duration_s,
-            fluence_end,
             classification,
-            fluence_delta,
+            fluence_end_a=fluence_end["a"],
+            fluence_end_b=fluence_end["b"],
+            fluence_end_c=fluence_end["c"],
+            fluence_delta_a=fluence_delta["a"],
+            fluence_delta_b=fluence_delta["b"],
+            fluence_delta_c=fluence_delta["c"],
+            soft_runendtime=_as_text_value(self._read(PV_RUN_END)),
+            soft_runtime=_as_float(self._read(PV_RUNTIME)),
+            soft_beamtime=_as_float(self._read(PV_BEAMTIME)),
         )
         self.db.log_event(
             "归档",
             ts_ms=ts_ms,
             pv=PV_SHUTTER_OFF,
             value=classification,
-            detail=json.dumps(
-                {
-                    "duration_s": round(duration_s, 3),
-                    "run_no_t0": run_no_t0,
-                    "run_no_t1": run_no_t1,
-                    "run_no_incremented": incremented,
-                    "fluence_start": fluence_start,
-                    "fluence_end": fluence_end,
-                    "fluence_delta": fluence_delta,
-                    "classification": classification,
-                },
-                ensure_ascii=False,
-            ),
+            category="SHUTTER",
+            message="Run #%s 已归档：时长 %.1f s，A/B/C 注量增量 %s / %s / %s，判定为「%s」"
+                    % ("--" if run_no_t0 is None else int(run_no_t0), duration_s,
+                       "--" if fluence_delta["a"] is None else round(fluence_delta["a"], 3),
+                       "--" if fluence_delta["b"] is None else round(fluence_delta["b"], 3),
+                       "--" if fluence_delta["c"] is None else round(fluence_delta["c"], 3),
+                       classification),
             run_id=run_id,
         )
         self._previous_run_no = run_no_t1
@@ -642,30 +960,74 @@ class AnisRecorder:
         parsed = parse_gongkuang(raw)
         fingerprint = parsed.fingerprint()
         if fingerprint != self._last_gongkuang_fp:
+            previous = self._last_gongkuang
             self._last_gongkuang_fp = fingerprint
-            self.db.log_event(
-                "工况解析变化",
-                ts_ms=ts_ms,
-                pv=PV_GONGKUANG,
-                value=raw,
-                detail=json.dumps(parsed.as_dict(), ensure_ascii=False),
-            )
+            self._last_gongkuang = parsed
+            if previous is not None and previous.ok and parsed.ok:
+                changes = []
+                if previous.channel_combo != parsed.channel_combo:
+                    changes.append("孔道 %s → %s"
+                                   % (previous.channel_label, parsed.channel_label))
+                if previous.fc != parsed.fc:
+                    changes.append("FC %s → %s" % (previous.fc or "--", parsed.fc or "--"))
+                if previous.tf != parsed.tf:
+                    changes.append("TF %s → %s" % (previous.tf or "--", parsed.tf or "--"))
+                if previous.magnet != parsed.magnet:
+                    changes.append("磁铁电源状态 %s → %s"
+                                   % (previous.magnet or "--", parsed.magnet or "--"))
+                if changes:
+                    self.db.log_event(
+                        "工况切换",
+                        ts_ms=ts_ms,
+                        pv=PV_GONGKUANG,
+                        value=parsed.code,
+                        category="CONFIG",
+                        message="综合工况切换：" + "；".join(changes),
+                    )
+            elif parsed.ok:
+                self.db.log_event(
+                    "工况基线锁定",
+                    ts_ms=ts_ms,
+                    pv=PV_GONGKUANG,
+                    value=parsed.code,
+                    category="CONFIG",
+                    message="综合工况基线：孔道 %s，FC %s，TF %s，磁铁电源 %s"
+                            % (parsed.channel_label, parsed.fc or "--",
+                               parsed.tf or "--", parsed.magnet or "--"),
+                )
         return parsed
 
 
 __all__ = [
     "AnisRecorder",
+    "CONTINUOUS_PVS",
     "EDGE_PVS",
+    "FLOW_TIME_PVS",
+    "FLUX_PVS",
     "MONITORED_PVS",
+    "TOTAL_PVS",
     "PV_BEAMSIZE",
+    "PV_BEAMTIME",
+    "PV_CTRL_STAT",
     "PV_DOOR",
     "PV_EXP_DESC",
+    "PV_FLUX_A",
+    "PV_FLUX_B",
+    "PV_FLUX_C",
     "PV_GONGKUANG",
+    "PV_MAGNET",
+    "PV_POWER",
     "PV_PROPOSAL",
     "PV_RUN_NO",
+    "PV_RUN_END",
+    "PV_RUN_START",
+    "PV_RUNTIME",
     "PV_SHUTTER_OFF",
     "PV_SHUTTER_ON",
-    "PV_TOTAL",
+    "PV_TOTAL_A",
+    "PV_TOTAL_B",
+    "PV_TOTAL_C",
+    "PV_USER_ID",
     "RunSnapshot",
     "STATUS_BEAM_ON",
 ]

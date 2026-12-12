@@ -37,8 +37,14 @@ class Gongkuang:
     error: str | None = None
 
     def fingerprint(self) -> tuple:
-        parsed = (self.code, self.channels, self.power_kw, self.fc, self.tf, self.magnet)
+        # 只比较离散构型：功率属于连续模拟量，其小数波动不应触发变更日志。
+        parsed = (self.code, self.channels, self.fc, self.tf, self.magnet)
         return parsed if self.ok else (False, self.raw)
+
+    @property
+    def channel_label(self) -> str:
+        """孔道编码的人类可读形式，如 I2II5 -> 2, 5。"""
+        return self.channel_combo or (self.code or "--")
 
     def as_dict(self) -> dict:
         return {

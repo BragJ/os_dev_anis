@@ -42,14 +42,22 @@ CREATE TABLE IF NOT EXISTS runs (
     tf TEXT,
     magnet TEXT,
     power_kw REAL,
+    user_id TEXT,
+    soft_runstarttime TEXT,
+    soft_runendtime TEXT,
+    soft_runtime REAL,
+    soft_beamtime REAL,
     door_open_ms INTEGER,
     door_close_ms INTEGER,
     t0_ms INTEGER,
     t1_ms INTEGER,
     duration_s REAL,
-    fluence_start REAL,
-    fluence_end REAL,
-    fluence_delta REAL,
+    fluence_a REAL,
+    fluence_b REAL,
+    fluence_c REAL,
+    fluence_delta_a REAL,
+    fluence_delta_b REAL,
+    fluence_delta_c REAL,
     classification TEXT,
     created_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL
@@ -62,6 +70,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts_ms INTEGER NOT NULL,
     event TEXT NOT NULL,
+    category TEXT,
+    message TEXT,
     pv TEXT,
     value TEXT,
     detail TEXT,
@@ -164,8 +174,28 @@ class AnisDB:
                     ("confirmed", "ALTER TABLE runs ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0"),
                     ("confirmed_ms", "ALTER TABLE runs ADD COLUMN confirmed_ms INTEGER"),
                     ("confirmed_by", "ALTER TABLE runs ADD COLUMN confirmed_by TEXT"),
+                    ("user_id", "ALTER TABLE runs ADD COLUMN user_id TEXT"),
+                    ("soft_runstarttime", "ALTER TABLE runs ADD COLUMN soft_runstarttime TEXT"),
+                    ("soft_runendtime", "ALTER TABLE runs ADD COLUMN soft_runendtime TEXT"),
+                    ("soft_runtime", "ALTER TABLE runs ADD COLUMN soft_runtime REAL"),
+                    ("soft_beamtime", "ALTER TABLE runs ADD COLUMN soft_beamtime REAL"),
+                    ("door_open_ms", "ALTER TABLE runs ADD COLUMN door_open_ms INTEGER"),
+                    ("door_close_ms", "ALTER TABLE runs ADD COLUMN door_close_ms INTEGER"),
+                    ("fluence_a", "ALTER TABLE runs ADD COLUMN fluence_a REAL"),
+                    ("fluence_b", "ALTER TABLE runs ADD COLUMN fluence_b REAL"),
+                    ("fluence_c", "ALTER TABLE runs ADD COLUMN fluence_c REAL"),
+                    ("fluence_delta_a", "ALTER TABLE runs ADD COLUMN fluence_delta_a REAL"),
+                    ("fluence_delta_b", "ALTER TABLE runs ADD COLUMN fluence_delta_b REAL"),
+                    ("fluence_delta_c", "ALTER TABLE runs ADD COLUMN fluence_delta_c REAL"),
                 ):
                     if name not in columns:
+                        conn.execute(ddl)
+                log_columns = {row["name"] for row in conn.execute("PRAGMA table_info(audit_logs)")}
+                for name, ddl in (
+                    ("category", "ALTER TABLE audit_logs ADD COLUMN category TEXT"),
+                    ("message", "ALTER TABLE audit_logs ADD COLUMN message TEXT"),
+                ):
+                    if name not in log_columns:
                         conn.execute(ddl)
                 conn.commit()
             finally:
@@ -199,25 +229,7 @@ class AnisDB:
             finally:
                 conn.close()
 
-    def bump_sample_no(self, ts_ms: int | None = None) -> str:
-        ts = now_ms() if ts_ms is None else int(ts_ms)
-        with self._lock:
-            conn = self._connect()
-            try:
-                current = self._setting(conn, "sample_no", DEFAULT_SAMPLE_NO) or DEFAULT_SAMPLE_NO
-                new_value = increment_sample_no(current)
-                conn.execute(
-                    "INSERT INTO settings(key, value, updated_ms) VALUES ('sample_no', ?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
-                    "updated_ms=excluded.updated_ms",
-                    (new_value, ts),
-                )
-                conn.commit()
-                return new_value
-            finally:
-                conn.close()
-
-    def mark_door_open(self, ts_ms: int) -> int:
+    def mark_door_open(self, ts_ms: int, sample_no: str | None = None) -> int:
         ts = int(ts_ms)
         with self._lock:
             conn = self._connect()
@@ -227,25 +239,34 @@ class AnisDB:
                     "ORDER BY id DESC LIMIT 1"
                 ).fetchone()
                 if row is None:
-                    sample_no = self._setting(conn, "sample_no", DEFAULT_SAMPLE_NO) or DEFAULT_SAMPLE_NO
+                    current_sample = sample_no or self._setting(
+                        conn, "sample_no", DEFAULT_SAMPLE_NO
+                    ) or DEFAULT_SAMPLE_NO
                     cur = conn.execute(
                         "INSERT INTO runs(sample_no, status, door_open_ms, created_ms, updated_ms) "
                         "VALUES (?, ?, ?, ?, ?)",
-                        (sample_no, STATUS_SWAPPING, ts, ts, ts),
+                        (current_sample, STATUS_SWAPPING, ts, ts, ts),
                     )
                     run_id = int(cur.lastrowid)
                 else:
                     run_id = int(row["id"])
-                    conn.execute(
-                        "UPDATE runs SET status=?, door_open_ms=?, updated_ms=? WHERE id=?",
-                        (STATUS_SWAPPING, ts, ts, run_id),
-                    )
+                    if sample_no:
+                        conn.execute(
+                            "UPDATE runs SET sample_no=?, status=?, door_open_ms=?, updated_ms=? "
+                            "WHERE id=?",
+                            (sample_no, STATUS_SWAPPING, ts, ts, run_id),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE runs SET status=?, door_open_ms=?, updated_ms=? WHERE id=?",
+                            (STATUS_SWAPPING, ts, ts, run_id),
+                        )
                 conn.commit()
                 return run_id
             finally:
                 conn.close()
 
-    def mark_door_closed(self, ts_ms: int, sample_no: str) -> int:
+    def mark_door_closed(self, ts_ms: int, sample_no: str | None = None) -> int:
         ts = int(ts_ms)
         with self._lock:
             conn = self._connect()
@@ -255,19 +276,28 @@ class AnisDB:
                     "ORDER BY id DESC LIMIT 1"
                 ).fetchone()
                 if row is None:
+                    current_sample = sample_no or self._setting(
+                        conn, "sample_no", DEFAULT_SAMPLE_NO
+                    ) or DEFAULT_SAMPLE_NO
                     cur = conn.execute(
                         "INSERT INTO runs(sample_no, status, door_close_ms, created_ms, updated_ms) "
                         "VALUES (?, ?, ?, ?, ?)",
-                        (sample_no, STATUS_WAITING, ts, ts, ts),
+                        (current_sample, STATUS_WAITING, ts, ts, ts),
                     )
                     run_id = int(cur.lastrowid)
                 else:
                     run_id = int(row["id"])
-                    conn.execute(
-                        "UPDATE runs SET sample_no=?, status=?, door_close_ms=?, updated_ms=? "
-                        "WHERE id=?",
-                        (sample_no, STATUS_WAITING, ts, ts, run_id),
-                    )
+                    if sample_no:
+                        conn.execute(
+                            "UPDATE runs SET sample_no=?, status=?, door_close_ms=?, updated_ms=? "
+                            "WHERE id=?",
+                            (sample_no, STATUS_WAITING, ts, ts, run_id),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE runs SET status=?, door_close_ms=?, updated_ms=? WHERE id=?",
+                            (STATUS_WAITING, ts, ts, run_id),
+                        )
                 conn.commit()
                 return run_id
             finally:
@@ -286,6 +316,7 @@ class AnisDB:
                     "run_no": snapshot.get("run_no"),
                     "status": STATUS_BEAM_ON,
                     "proposal_id": snapshot.get("proposal_id"),
+                    "user_id": snapshot.get("user_id"),
                     "exp_desc": snapshot.get("exp_desc"),
                     "beamsize": snapshot.get("beamsize"),
                     "gongkuang_raw": snapshot.get("gongkuang_raw"),
@@ -295,8 +326,13 @@ class AnisDB:
                     "tf": snapshot.get("tf"),
                     "magnet": snapshot.get("magnet"),
                     "power_kw": snapshot.get("power_kw"),
+                    "soft_runstarttime": snapshot.get("soft_runstarttime"),
+                    "soft_runtime": snapshot.get("soft_runtime"),
+                    "soft_beamtime": snapshot.get("soft_beamtime"),
                     "t0_ms": ts,
-                    "fluence_start": snapshot.get("fluence_start"),
+                    "fluence_a": snapshot.get("fluence_a"),
+                    "fluence_b": snapshot.get("fluence_b"),
+                    "fluence_c": snapshot.get("fluence_c"),
                     "updated_ms": now_ms(),
                 }
                 if row is None:
@@ -330,23 +366,43 @@ class AnisDB:
         run_id: int,
         t1_ms: int,
         duration_s: float,
-        fluence_end: float | None,
         classification: str,
-        fluence_delta: float | None = None,
+        fluence_end_a: float | None = None,
+        fluence_end_b: float | None = None,
+        fluence_end_c: float | None = None,
+        fluence_delta_a: float | None = None,
+        fluence_delta_b: float | None = None,
+        fluence_delta_c: float | None = None,
+        soft_runendtime: str | None = None,
+        soft_runtime: float | None = None,
+        soft_beamtime: float | None = None,
     ) -> None:
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute(
                     "UPDATE runs SET status=?, classification=?, t1_ms=?, duration_s=?, "
-                    "fluence_end=?, fluence_delta=?, updated_ms=? WHERE id=?",
+                    "fluence_a=COALESCE(?, fluence_a), fluence_b=COALESCE(?, fluence_b), "
+                    "fluence_c=COALESCE(?, fluence_c), "
+                    "fluence_delta_a=?, fluence_delta_b=?, fluence_delta_c=?, "
+                    "soft_runendtime=COALESCE(?, soft_runendtime), "
+                    "soft_runtime=COALESCE(?, soft_runtime), "
+                    "soft_beamtime=COALESCE(?, soft_beamtime), "
+                    "updated_ms=? WHERE id=?",
                     (
                         classification,
                         classification,
                         int(t1_ms),
                         float(duration_s),
-                        fluence_end,
-                        fluence_delta,
+                        fluence_end_a,
+                        fluence_end_b,
+                        fluence_end_c,
+                        fluence_delta_a,
+                        fluence_delta_b,
+                        fluence_delta_c,
+                        soft_runendtime,
+                        soft_runtime,
+                        soft_beamtime,
                         now_ms(),
                         int(run_id),
                     ),
@@ -363,15 +419,17 @@ class AnisDB:
         value=None,
         detail: str | None = None,
         run_id: int | None = None,
+        category: str | None = None,
+        message: str | None = None,
     ) -> int:
         ts = now_ms() if ts_ms is None else int(ts_ms)
         with self._lock:
             conn = self._connect()
             try:
                 cur = conn.execute(
-                    "INSERT INTO audit_logs(ts_ms, event, pv, value, detail, run_id) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (ts, event, pv, _encode_value(value), detail, run_id),
+                    "INSERT INTO audit_logs(ts_ms, event, category, message, pv, value, "
+                    "detail, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (ts, event, category, message, pv, _encode_value(value), detail, run_id),
                 )
                 conn.commit()
                 return int(cur.lastrowid)
@@ -433,17 +491,13 @@ class AnisDB:
         params: list = []
         clauses = []
         for item in categories:
-            keywords = _LOG_FILTERS.get(item)
-            if not keywords:
-                continue
-            clauses.append(
-                "(" + " OR ".join(
-                    "(event LIKE ? OR detail LIKE ? OR pv LIKE ?)" for _ in keywords
-                ) + ")"
-            )
-            for keyword in keywords:
-                like = "%" + keyword + "%"
-                params.extend([like, like, like])
+            clause = "(category = ?"
+            params.append(item)
+            # 兼容早期未写 category 的历史日志
+            for keyword in _LOG_FILTERS.get(item, ()):
+                clause += " OR event LIKE ?"
+                params.append("%" + keyword + "%")
+            clauses.append(clause + ")")
         if clauses:
             sql += " WHERE " + " OR ".join(clauses)
         sql += " ORDER BY id DESC LIMIT ?"
@@ -484,35 +538,6 @@ class AnisDB:
             finally:
                 conn.close()
 
-    def bump_pending_sample(self, ts_ms: int | None = None) -> tuple[str, int | None]:
-        ts = now_ms() if ts_ms is None else int(ts_ms)
-        with self._lock:
-            conn = self._connect()
-            try:
-                current = self._setting(conn, "sample_no", DEFAULT_SAMPLE_NO) or DEFAULT_SAMPLE_NO
-                new_value = increment_sample_no(current)
-                conn.execute(
-                    "INSERT INTO settings(key, value, updated_ms) VALUES ('sample_no', ?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
-                    "updated_ms=excluded.updated_ms",
-                    (new_value, ts),
-                )
-                row = conn.execute(
-                    "SELECT id FROM runs WHERE t0_ms IS NULL AND t1_ms IS NULL "
-                    "ORDER BY id DESC LIMIT 1"
-                ).fetchone()
-                run_id = None
-                if row is not None:
-                    run_id = int(row["id"])
-                    conn.execute(
-                        "UPDATE runs SET sample_no=?, updated_ms=? WHERE id=?",
-                        (new_value, ts, run_id),
-                    )
-                conn.commit()
-                return new_value, run_id
-            finally:
-                conn.close()
-
     def get_settings(self) -> dict[str, str]:
         with self._lock:
             conn = self._connect()
@@ -526,8 +551,17 @@ class AnisDB:
 
     def update_settings(self, updates: dict[str, str], ts_ms: int | None = None) -> dict[str, str]:
         ts = now_ms() if ts_ms is None else int(ts_ms)
-        allowed = {"sample_no", "proposal_id", "operator"}
-        clean = {key: str(value) for key, value in updates.items() if key in allowed}
+        # 样品号/课题编号/束斑均为只读 PV，仅双角色值班人员允许本地记录。
+        # leaders / participants 为前端多选数组，统一以 JSON 字符串落库。
+        allowed = {"operator", "leaders", "participants"}
+        clean: dict[str, str] = {}
+        for key, value in updates.items():
+            if key not in allowed or value is None:
+                continue
+            if isinstance(value, (list, tuple)):
+                clean[key] = json.dumps(list(value), ensure_ascii=False)
+            else:
+                clean[key] = str(value)
         with self._lock:
             conn = self._connect()
             try:
@@ -538,22 +572,35 @@ class AnisDB:
                         "updated_ms=excluded.updated_ms",
                         (key, value, ts),
                     )
-                row = conn.execute(
-                    "SELECT id FROM runs WHERE t0_ms IS NULL AND t1_ms IS NULL "
-                    "ORDER BY id DESC LIMIT 1"
-                ).fetchone()
-                if row is not None:
-                    run_id = int(row["id"])
-                    if "sample_no" in clean:
-                        conn.execute("UPDATE runs SET sample_no=?, updated_ms=? WHERE id=?",
-                                     (clean["sample_no"], ts, run_id))
-                    if "proposal_id" in clean:
-                        conn.execute("UPDATE runs SET proposal_id=?, updated_ms=? WHERE id=?",
-                                     (clean["proposal_id"], ts, run_id))
                 conn.commit()
             finally:
                 conn.close()
         return self.get_settings()
+
+    def open_irradiation_session(self) -> dict | None:
+        """查找最近一条已建 t0、尚未结单的「出束辐照中」会话。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM runs WHERE t0_ms IS NOT NULL AND t1_ms IS NULL "
+                    "ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                return dict(row) if row is not None else None
+            finally:
+                conn.close()
+
+    def mark_session_recovered(self, run_id: int, ts_ms: int | None = None) -> None:
+        ts = now_ms() if ts_ms is None else int(ts_ms)
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE runs SET updated_ms=? WHERE id=?", (ts, int(run_id))
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
     def reset_logs(self, include_runs: bool = True) -> dict[str, int]:
         """清空联调日志；默认同时清掉未归档的联调 Run。"""
@@ -565,6 +612,18 @@ class AnisDB:
                 conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('runs', 'audit_logs')")
                 conn.commit()
                 return {"logs": max(removed_logs, 0), "runs": max(removed_runs, 0)}
+            finally:
+                conn.close()
+
+    def clear_logs(self) -> int:
+        """仅清空审计日志，保留 Run 台账。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                removed = conn.execute("DELETE FROM audit_logs").rowcount
+                conn.execute("DELETE FROM sqlite_sequence WHERE name='audit_logs'")
+                conn.commit()
+                return max(removed, 0)
             finally:
                 conn.close()
 

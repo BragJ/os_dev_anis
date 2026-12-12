@@ -1,0 +1,35 @@
+# Step 4 生产部署模板（尚未安装）
+# 安装前请确认：/data/dev_anis 路径、运行用户、以及 8011 端口空闲。
+# 本文件仅生成于项目目录内，安装到 /etc/systemd/system/ 需用户另行授权。
+[Unit]
+Description=ANIS BL11 By-Shutter Read-Only Recorder (0.0.0.0:8011)
+Documentation=file:///data/dev_anis/AGENTS.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zhouke
+Group=zhouke
+WorkingDirectory=/data/dev_anis
+Environment=PYTHONUNBUFFERED=1
+Environment=EPICS_CA_AUTO_ADDR_LIST=NO
+Environment="EPICS_CA_ADDR_LIST=10.1.8.54:6001 10.1.8.54 10.1.8.110 10.1.8.73 10.1.29.102"
+ExecStart=/data/dev_anis/run.sh
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGTERM
+LimitNOFILE=65536
+StandardOutput=append:/data/dev_anis/logs/server.log
+StandardError=append:/data/dev_anis/logs/server.log
+
+# 最小权限：仅允许写入项目目录与 /tmp
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/data/dev_anis
+
+[Install]
+WantedBy=multi-user.target

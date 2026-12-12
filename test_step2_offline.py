@@ -23,19 +23,25 @@ from epics_env import ReadOnlyPVClient, load_env_file
 from parser import parse_gongkuang
 from recorder import (
     PV_BEAMSIZE,
+    PV_BEAMTIME,
     PV_CTRL_STAT,
     PV_DOOR,
     PV_EXP_DESC,
-    PV_FISSION,
-    PV_FLUX,
+    PV_FLUX_A,
     PV_GONGKUANG,
     PV_MAGNET,
     PV_POWER,
     PV_PROPOSAL,
+    PV_RUN_END,
     PV_RUN_NO,
+    PV_RUN_START,
+    PV_RUNTIME,
     PV_SHUTTER_OFF,
     PV_SHUTTER_ON,
-    PV_TOTAL,
+    PV_TOTAL_A,
+    PV_TOTAL_B,
+    PV_TOTAL_C,
+    PV_USER_ID,
     AnisRecorder,
 )
 
@@ -92,6 +98,14 @@ class FakePVFactory:
         for callback in list(self.pvs[name].callbacks):
             callback(pvname=name, value=value, timestamp=timestamp or time.time())
 
+    def fire_conn(self, connected: bool) -> None:
+        """模拟 pyepics 的断线/重连回调（kwargs 中只带 conn）。"""
+        for pv in self.pvs.values():
+            pv.connected = connected
+        for pv in self.pvs.values():
+            for callback in list(pv.callbacks):
+                callback(pvname=pv.pvname, conn=connected)
+
 
 class ParserTest(unittest.TestCase):
     def test_sample_string(self):
@@ -122,19 +136,20 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual(increment_sample_no("B099"), "B100")
 
         db = AnisDB(":memory:")
-        self.assertEqual(db.bump_sample_no(1000), "B05")
-        self.assertEqual(db.bump_sample_no(2000), "B06")
-
-        run_id = db.mark_door_open(3000)
+        # 样品号只读：开门/关门只记录 PV 值，绝不递增
+        run_id = db.mark_door_open(3000, "B04")
         run = db.get_run(run_id)
         self.assertEqual(run["status"], STATUS_SWAPPING)
         self.assertEqual(run["door_open_ms"], 3000)
+        self.assertEqual(run["sample_no"], "B04")
 
-        db.mark_door_closed(4000, "B06")
+        db.mark_door_closed(4000, "B04")
         run = db.get_run(run_id)
         self.assertEqual(run["status"], STATUS_WAITING)
-        self.assertEqual(run["sample_no"], "B06")
+        self.assertEqual(run["sample_no"], "B04")
         self.assertEqual(run["door_close_ms"], 4000)
+        self.assertFalse(hasattr(db, "bump_sample_no"))
+        self.assertFalse(hasattr(db, "bump_pending_sample"))
 
         db.log_event("测试事件", ts_ms=4001, detail="ok", run_id=run_id)
         logs = db.list_audit_logs(limit=5)
@@ -153,14 +168,20 @@ class RecorderTest(unittest.TestCase):
                 PV_GONGKUANG: GONGKUANG,
                 PV_RUN_NO: 2274,
                 PV_PROPOSAL: "P112026101200001",
+                PV_USER_ID: "user-001",
                 PV_EXP_DESC: "B04",
                 PV_BEAMSIZE: "10X10",
-                PV_TOTAL: 100.0,
+                PV_RUN_START: "2026-12-11 10:00:00",
+                PV_RUN_END: "2026-12-11 12:00:00",
+                PV_RUNTIME: 7200.0,
+                PV_BEAMTIME: 3600.0,
+                PV_TOTAL_A: 100.0,
+                PV_TOTAL_B: 50.0,
+                PV_TOTAL_C: 25.0,
                 PV_CTRL_STAT: "RUNNING",
                 PV_MAGNET: 1,
                 PV_POWER: 200.0,
-                PV_FISSION: 2.0,
-                PV_FLUX: 43.3,
+                PV_FLUX_A: 43.3,
             }
         )
         self.db = AnisDB(":memory:")
@@ -186,7 +207,7 @@ class RecorderTest(unittest.TestCase):
         self.assertTrue(self.recorder.started)
         self.assertIsNone(self.db.latest_run())
         init_events = [row for row in self.db.list_audit_logs(limit=10)
-                       if row["event"] == "状态机初始化"]
+                       if row["event"] == "系统启动"]
         self.assertEqual(len(init_events), 1)
 
         door_open_ms = self.clock.now_ms
@@ -200,9 +221,9 @@ class RecorderTest(unittest.TestCase):
         self._fire_and_wait(PV_DOOR, 1)
         run = self.db.latest_run()
         self.assertEqual(run["status"], STATUS_WAITING)
-        self.assertEqual(run["sample_no"], "B05")
+        self.assertEqual(run["sample_no"], "B04")
         self.assertEqual(run["door_close_ms"], door_close_ms)
-        self.assertEqual(self.db.get_setting("sample_no"), "B05")
+        self.assertEqual(self.db.get_settings()["sample_no"], "B04")
 
         self.clock.advance(1000)
         self.factory.fire(PV_RUN_NO, 2275)
@@ -214,7 +235,9 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(run["run_no"], 2275)
         self.assertEqual(run["proposal_id"], "P112026101200001")
         self.assertEqual(run["channels"], "4, 1")
-        self.assertAlmostEqual(run["fluence_start"], 100.0)
+        self.assertAlmostEqual(run["fluence_a"], 100.0)
+        self.assertAlmostEqual(run["fluence_b"], 50.0)
+        self.assertAlmostEqual(run["fluence_c"], 25.0)
 
         self._fire_and_wait(PV_SHUTTER_ON, 0)
         run = self.db.latest_run()
@@ -226,25 +249,27 @@ class RecorderTest(unittest.TestCase):
 
         self.clock.advance(2600)
         t1_ms = self.clock.now_ms
-        self.factory.fire(PV_TOTAL, 150.0)
+        self.factory.fire(PV_TOTAL_A, 150.0)
         self.factory.fire(PV_RUN_NO, 2276)
         self._fire_and_wait(PV_SHUTTER_OFF, 1)
         run = self.db.latest_run()
         self.assertEqual(run["status"], STATUS_FORMAL)
         self.assertEqual(run["t1_ms"], t1_ms)
         self.assertAlmostEqual(run["duration_s"], 2.6)
-        self.assertAlmostEqual(run["fluence_delta"], 50.0)
+        self.assertAlmostEqual(run["fluence_delta_a"], 50.0)
+        self.assertAlmostEqual(run["fluence_a"], 150.0)
+        self.assertEqual(run["user_id"], "user-001")
 
         events = {row["event"] for row in self.db.list_audit_logs(limit=100)}
         for expected in (
-            "状态机初始化",
+            "系统启动",
             "屏蔽门开启",
             "屏蔽门关闭",
             "Shutter开启 t0",
             "Shutter开启脉冲回落",
             "Shutter关闭 t1",
             "归档",
-            "工况解析变化",
+            "工况切换",
         ):
             self.assertIn(expected, events)
 
@@ -262,6 +287,177 @@ class RecorderTest(unittest.TestCase):
         run = self.db.latest_run()
         self.assertEqual(run["status"], "调试/未启流控")
         self.assertAlmostEqual(run["duration_s"], 1.0)
+
+    def test_continuous_pv_and_power_jitter_do_not_log(self):
+        """连续模拟量与工况功率小数波动绝不写入 audit_logs。"""
+        self.assertTrue(self.recorder.start())
+        before = len(self.db.list_audit_logs(1000))
+
+        # 连续量反复波动
+        for value in (101.0, 101.5, 102.9, 100.2, 103.7):
+            self._fire_and_wait(PV_TOTAL_A, value)
+            self._fire_and_wait(PV_TOTAL_B, value / 2)
+            self._fire_and_wait(PV_TOTAL_C, value / 4)
+        for value in (43.0, 43.7, 44.9, 45.1):
+            self._fire_and_wait(PV_FLUX_A, value)
+        for value in (199.95, 200.12, 200.4, 199.8):
+            self._fire_and_wait(PV_POWER, value)
+        for value in (7000.0, 7100.5, 7200.9):
+            self._fire_and_wait(PV_RUNTIME, value)
+            self._fire_and_wait(PV_BEAMTIME, value / 2)
+        # 工况串仅功率变化（孔道/FC/TF/M 不变）
+        self._fire_and_wait(PV_GONGKUANG, "I4II1,199.95KW,FC:0cm,0W;TF:0cm;M:On")
+        self._fire_and_wait(PV_GONGKUANG, "I4II1,200.12KW,FC:0cm,0W;TF:0cm;M:On")
+
+        after = len(self.db.list_audit_logs(1000))
+        self.assertEqual(before, after)
+        self.assertFalse(any(
+            (row.get("category") == "CONFIG") for row in self.db.list_audit_logs(1000)
+        ))
+
+
+class RecoveryTest(unittest.TestCase):
+    """Step 4: 服务重启恢复未结单会话 + 断线重连补边沿。"""
+
+    def test_startup_adopts_already_open_shutter(self):
+        """启动时 SHTR_ON=1/SHTRRSH_OFF=0 应立即进入出束态并开始计时。"""
+        db = AnisDB(":memory:")
+        clock = FakeClock()
+        values = self._factory_values()
+        values[PV_SHUTTER_ON] = 1
+        values[PV_SHUTTER_OFF] = 0
+        factory = FakePVFactory(values)
+        recorder = AnisRecorder(db, pv_factory=factory, clock_ms=clock,
+                                delayed_read_s=0.01, connect_timeout=0.5)
+        try:
+            self.assertTrue(recorder.start())
+            self.assertTrue(recorder.wait_idle(2.0))
+            self.assertTrue(recorder.wait_idle(2.0))
+            state = recorder.snapshot_state()
+            self.assertEqual(state["phase"], "出束辐照中")
+            self.assertEqual(state["shtr_on"], 1)
+            self.assertEqual(state["shtr_off"], 0)
+            self.assertTrue(state["shutter_open"])
+            self.assertIsNotNone(state["t0_ms"])
+
+            clock.advance(5000)
+            self.assertAlmostEqual(recorder.snapshot_state()["elapsed_s"], 5.0, places=3)
+
+            run = db.latest_run()
+            self.assertIsNotNone(run)
+            self.assertEqual(run["status"], STATUS_BEAM_ON)
+            events = {row["event"] for row in db.list_audit_logs(50)}
+            self.assertIn("启动识别开束", events)
+        finally:
+            recorder.stop()
+
+    def test_transition_state_is_not_beam_on(self):
+        """双限位同时为 0 属动作过渡，不应判为出束。"""
+        db = AnisDB(":memory:")
+        clock = FakeClock()
+        values = self._factory_values()
+        values[PV_SHUTTER_ON] = 0
+        values[PV_SHUTTER_OFF] = 0
+        factory = FakePVFactory(values)
+        recorder = AnisRecorder(db, pv_factory=factory, clock_ms=clock,
+                                delayed_read_s=0.01, connect_timeout=0.5)
+        try:
+            self.assertTrue(recorder.start())
+            state = recorder.snapshot_state()
+            self.assertNotEqual(state["phase"], "出束辐照中")
+            self.assertFalse(state["shutter_open"])
+            self.assertEqual((state["shtr_on"], state["shtr_off"]), (0, 0))
+        finally:
+            recorder.stop()
+
+    def _factory_values(self):
+        return {
+            PV_DOOR: 1,
+            PV_SHUTTER_ON: 0,
+            PV_SHUTTER_OFF: 0,
+            PV_GONGKUANG: GONGKUANG,
+            PV_RUN_NO: 2275,
+            PV_PROPOSAL: "P112026101200001",
+            PV_USER_ID: "user-001",
+            PV_EXP_DESC: "B04",
+            PV_BEAMSIZE: "10X10",
+            PV_RUN_START: "2026-12-11 10:00:00",
+            PV_RUN_END: "2026-12-11 12:00:00",
+            PV_RUNTIME: 7200.0,
+            PV_BEAMTIME: 3600.0,
+            PV_TOTAL_A: 150.0,
+            PV_TOTAL_B: 60.0,
+            PV_TOTAL_C: 30.0,
+            PV_CTRL_STAT: "RUNNING",
+            PV_MAGNET: 1,
+            PV_POWER: 200.0,
+            PV_FLUX_A: 43.3,
+        }
+
+    def test_restore_open_session_after_restart(self):
+        db = AnisDB(":memory:")
+        clock = FakeClock()
+        run_id = db.mark_door_open(clock.now_ms, "B04")
+        db.mark_door_closed(clock.advance(100), "B04")
+        db.lock_run_snapshot(
+            clock.advance(200),
+            {
+                "run_no": 2275,
+                "gongkuang_raw": GONGKUANG,
+                "proposal_id": "P112026101200001",
+                "exp_desc": "B04",
+                "beamsize": "10X10",
+                "fluence_a": 100.0,
+                "fluence_b": 50.0,
+                "fluence_c": 25.0,
+            },
+        )
+
+        values = self._factory_values()
+        values[PV_SHUTTER_ON] = 1   # 重启时快门仍处于开启出束状态
+        values[PV_SHUTTER_OFF] = 0
+        factory = FakePVFactory(values)
+        recorder = AnisRecorder(db, pv_factory=factory, clock_ms=clock,
+                                delayed_read_s=0.01, connect_timeout=0.5)
+        try:
+            self.assertTrue(recorder.start())
+            state = recorder.snapshot_state()
+            # 恢复后应继续处于出束辐照中，并沿用原 t0
+            self.assertEqual(state["phase"], "出束辐照中")
+            self.assertEqual(db.get_run(run_id)["t0_ms"], state["t0_ms"])
+            events = {row["event"] for row in db.list_audit_logs(50)}
+            self.assertIn("会话恢复", events)
+        finally:
+            recorder.stop()
+
+    def test_reconnect_replays_missed_edge(self):
+        db = AnisDB(":memory:")
+        clock = FakeClock()
+        factory = FakePVFactory(self._factory_values())
+        recorder = AnisRecorder(db, pv_factory=factory, clock_ms=clock,
+                                delayed_read_s=0.01, connect_timeout=0.5)
+        try:
+            self.assertTrue(recorder.start())
+
+            # 模拟网关重启：断线
+            factory.fire_conn(False)
+            self.assertTrue(recorder.wait_idle(2.0))
+            # 断线期间门被打开（1 -> 0），恢复后应补上该边沿
+            factory.values[PV_DOOR] = 0
+            factory.fire_conn(True)
+            self.assertTrue(recorder.wait_idle(2.0))
+            time.sleep(0.1)
+            self.assertTrue(recorder.wait_idle(2.0))
+
+            run = db.latest_run()
+            self.assertIsNotNone(run)
+            self.assertEqual(run["status"], STATUS_SWAPPING)
+            events = {row["event"] for row in db.list_audit_logs(50)}
+            self.assertIn("断线告警", events)
+            self.assertIn("断线重连恢复", events)
+            self.assertIn("屏蔽门开启", events)
+        finally:
+            recorder.stop()
 
 
 class ReadOnlyTest(unittest.TestCase):

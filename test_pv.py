@@ -24,20 +24,28 @@ EPICS_CA_AUTO_ADDR_LIST = os.environ["EPICS_CA_AUTO_ADDR_LIST"]
 PYEPICS_LIBCA = LOADED_ENV["PYEPICS_LIBCA"]
 
 PV_LIST = [
-    ("屏蔽门状态", "EXP_IB1_HC:PPS:ANIS_INDOOR:SW:bi"),
-    ("快门开位脉冲", "EXP_TB_SH:Shtr11:SHTR_ON:SW:bi"),
-    ("快门关位脉冲", "EXP_TB_SH:Shtr11:SHTRRSH_OFF:SW:bi"),
-    ("综合工况串", "EXP_IB1_ANIS:proton:gongkuang1:ai"),
-    ("流控Run号", "EXP_IB1_ANIS:SOFT:run_no"),
+    ("屏蔽门", "EXP_IB1_HC:PPS:ANIS_INDOOR:SW:bi"),
+    ("中子开关开启脉冲", "EXP_TB_SH:Shtr11:SHTR_ON:SW:bi"),
+    ("中子开关关闭脉冲", "EXP_TB_SH:Shtr11:SHTRRSH_OFF:SW:bi"),
+    ("磁铁电源状态 (BPS01)", "EXP_IB1_ANIS:PSC:BPS01:PwrSt:StaStp"),
+    ("流控 Run 号", "EXP_IB1_ANIS:SOFT:run_no"),
+    ("流控状态", "EXP_IB1_ANIS:SOFT:ctrl_stat"),
     ("课题编号", "EXP_IB1_ANIS:SOFT:proposal_id"),
+    ("用户 ID", "EXP_IB1_ANIS:SOFT:user_id"),
     ("样品标识", "EXP_IB1_ANIS:SOFT:exp_desc"),
     ("束斑尺寸", "EXP_IB1_ANIS:SOFT:beamsize"),
-    ("流控状态", "EXP_IB1_ANIS:SOFT:ctrl_stat"),
-    ("磁铁电源状态", "EXP_IB1_ANIS:PSC:BPS01:PwrSt:StaStp"),
+    ("流控开始时间", "EXP_IB1_ANIS:SOFT:runstarttime"),
+    ("流控结束时间", "EXP_IB1_ANIS:SOFT:runendtime"),
+    ("流控 runtime", "EXP_IB1_ANIS:SOFT:runtime"),
+    ("流控 beamtime", "EXP_IB1_ANIS:SOFT:beamtime"),
+    ("综合工况串", "EXP_IB1_ANIS:proton:gongkuang1:ai"),
     ("打靶功率", "EXP_TB_HC:WR:PBMonitor:ProtonPower3"),
-    ("裂变室信号", "EXP_IB1_ANIS:RC1:AuSn:SIGN:ai"),
-    ("实时通量率", "EXP_IB1_ANIS:proton:CalcA:ai"),
-    ("积分中子注量", "EXP_IB1_ANIS:proton:CalcTotalA:ai"),
+    ("A 路实时通量率", "EXP_IB1_ANIS:proton:CalcA:ai"),
+    ("B 路实时通量率", "EXP_IB1_ANIS:proton:CalcB:ai"),
+    ("C 路实时通量率", "EXP_IB1_ANIS:proton:CalcC:ai"),
+    ("A 路积分中子注量", "EXP_IB1_ANIS:proton:CalcTotalA:ai"),
+    ("B 路积分中子注量", "EXP_IB1_ANIS:proton:CalcTotalB:ai"),
+    ("C 路积分中子注量", "EXP_IB1_ANIS:proton:CalcTotalC:ai"),
 ]
 
 PUT_NAMES = {"put", "caput", "ca_put", "ca_array_put", "ca_array_put_callback"}

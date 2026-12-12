@@ -28,19 +28,27 @@ from db import AnisDB, now_ms
 from epics_env import ReadOnlyPVClient
 from recorder import (
     PV_BEAMSIZE,
+    PV_BEAMTIME,
     PV_CTRL_STAT,
     PV_DOOR,
     PV_EXP_DESC,
-    PV_FISSION,
-    PV_FLUX,
+    PV_FLUX_A,
+    PV_FLUX_B,
+    PV_FLUX_C,
     PV_GONGKUANG,
     PV_MAGNET,
     PV_POWER,
     PV_PROPOSAL,
     PV_RUN_NO,
+    PV_RUN_END,
+    PV_RUN_START,
+    PV_RUNTIME,
     PV_SHUTTER_OFF,
     PV_SHUTTER_ON,
-    PV_TOTAL,
+    PV_TOTAL_A,
+    PV_TOTAL_B,
+    PV_TOTAL_C,
+    PV_USER_ID,
     AnisRecorder,
 )
 
@@ -51,26 +59,40 @@ HOST = "0.0.0.0"
 PORT = 8011
 
 PV_DEFS = [
-    ("door", "屏蔽门状态", PV_DOOR),
-    ("shutter_on", "快门开位脉冲", PV_SHUTTER_ON),
-    ("shutter_off", "快门关位脉冲", PV_SHUTTER_OFF),
-    ("gongkuang", "综合工况串", PV_GONGKUANG),
-    ("run_no", "流控Run号", PV_RUN_NO),
+    # 联锁与快门
+    ("door", "屏蔽门", PV_DOOR),
+    ("shutter_on", "中子开关开启脉冲", PV_SHUTTER_ON),
+    ("shutter_off", "中子开关关闭脉冲", PV_SHUTTER_OFF),
+    ("magnet", "磁铁电源状态 (BPS01)", PV_MAGNET),
+    # 流控信息
+    ("run_no", "流控 Run 号", PV_RUN_NO),
+    ("ctrl_stat", "流控状态", PV_CTRL_STAT),
     ("proposal_id", "课题编号", PV_PROPOSAL),
+    ("user_id", "用户 ID", PV_USER_ID),
     ("exp_desc", "样品标识", PV_EXP_DESC),
     ("beamsize", "束斑尺寸", PV_BEAMSIZE),
-    ("ctrl_stat", "流控状态", PV_CTRL_STAT),
-    ("magnet", "磁铁电源状态", PV_MAGNET),
-    ("power", "打靶功率", PV_POWER),
-    ("fission", "裂变室信号", PV_FISSION),
-    ("flux", "实时通量率", PV_FLUX),
-    ("fluence_total", "积分中子注量", PV_TOTAL),
+    # 流控时间
+    ("soft_runstarttime", "流控开始时间", PV_RUN_START),
+    ("soft_runendtime", "流控结束时间", PV_RUN_END),
+    ("soft_runtime", "流控 runtime", PV_RUNTIME),
+    ("soft_beamtime", "流控 beamtime", PV_BEAMTIME),
+    # 综合工况与打靶
+    ("gongkuang", "综合工况串", PV_GONGKUANG),
+    ("power_kw", "打靶功率", PV_POWER),
+    # 三路通量与注量
+    ("flux_a", "A 路实时通量率", PV_FLUX_A),
+    ("flux_b", "B 路实时通量率", PV_FLUX_B),
+    ("flux_c", "C 路实时通量率", PV_FLUX_C),
+    ("fluence_a", "A 路积分中子注量", PV_TOTAL_A),
+    ("fluence_b", "B 路积分中子注量", PV_TOTAL_B),
+    ("fluence_c", "C 路积分中子注量", PV_TOTAL_C),
 ]
 
 CSV_COLUMNS = [
     ("id", "记录ID"),
     ("run_no", "Run号"),
     ("sample_no", "样品标识"),
+    ("user_id", "User ID"),
     ("status", "状态"),
     ("classification", "分类"),
     ("proposal_id", "课题编号"),
@@ -78,14 +100,21 @@ CSV_COLUMNS = [
     ("code", "孔道编码"),
     ("channels", "孔道组合"),
     ("power_kw", "打靶功率kW"),
-    ("door_open_ms", "屏蔽门开启"),
-    ("door_close_ms", "屏蔽门关闭"),
-    ("t0_ms", "Shutter开启t0"),
-    ("t1_ms", "Shutter关闭t1"),
+    ("soft_runstarttime", "流控开始时间"),
+    ("soft_runendtime", "流控结束时间"),
+    ("soft_runtime", "流控runtime"),
+    ("soft_beamtime", "流控beamtime"),
+    ("door_open_ms", "屏蔽门开启时间"),
+    ("door_close_ms", "屏蔽门关闭时间"),
+    ("t0_ms", "中子开关开启t0"),
+    ("t1_ms", "中子开关关闭t1"),
     ("duration_s", "时长s"),
-    ("fluence_start", "初始注量"),
-    ("fluence_end", "结束注量"),
-    ("fluence_delta", "注量增量"),
+    ("fluence_a", "A路积分注量"),
+    ("fluence_b", "B路积分注量"),
+    ("fluence_c", "C路积分注量"),
+    ("fluence_delta_a", "A路注量增量"),
+    ("fluence_delta_b", "B路注量增量"),
+    ("fluence_delta_c", "C路注量增量"),
     ("confirmed", "核签"),
     ("confirmed_by", "核签人"),
 ]
@@ -113,14 +142,15 @@ def port_is_free(host: str, port: int) -> bool:
 
 
 class SettingsPayload(BaseModel):
-    sample_no: str | None = Field(default=None, max_length=120)
-    proposal_id: str | None = Field(default=None, max_length=120)
-    operator: str | None = Field(default=None, max_length=120)
+    # 样品标识/课题编号等均为只读 PV，仅双角色值班人员允许本地记录。
+    operator: str | None = Field(default=None, max_length=500)
+    leaders: list[str] | None = Field(default=None, max_length=50)
+    participants: list[str] | None = Field(default=None, max_length=50)
 
 
 class ConfirmPayload(BaseModel):
     confirmed: bool = True
-    operator: str | None = Field(default=None, max_length=120)
+    operator: str | None = Field(default=None, max_length=500)
 
 
 def read_pv(client: ReadOnlyPVClient):
@@ -168,26 +198,43 @@ class AppState:
             "server_ms": now_ms(),
             "started_ms": self.started_ms,
             "elapsed_s": elapsed,
+            "t0_ms": snapshot.get("t0_ms"),
             "timer_text": "%02d:%04.1f" % (int(elapsed // 60), elapsed % 60),
             "run_no": snapshot.get("run_no") or live,
             "run_no_live": live,
             "gongkuang": snapshot.get("gongkuang"),
-            "fluence_total": snapshot.get("fluence_total"),
-            "fluence_start": snapshot.get("fluence_start"),
-            "fluence_delta": snapshot.get("fluence_delta"),
-            "flux": snapshot.get("flux"),
-            "fission": snapshot.get("fission"),
+            "flux_a": snapshot.get("flux_a"),
+            "flux_b": snapshot.get("flux_b"),
+            "flux_c": snapshot.get("flux_c"),
+            "fluence_a": snapshot.get("fluence_a"),
+            "fluence_b": snapshot.get("fluence_b"),
+            "fluence_c": snapshot.get("fluence_c"),
+            "fluence_start_a": snapshot.get("fluence_start_a"),
+            "fluence_start_b": snapshot.get("fluence_start_b"),
+            "fluence_start_c": snapshot.get("fluence_start_c"),
+            "fluence_delta_a": snapshot.get("fluence_delta_a"),
+            "fluence_delta_b": snapshot.get("fluence_delta_b"),
+            "fluence_delta_c": snapshot.get("fluence_delta_c"),
             "power_kw": snapshot.get("power_kw"),
             "proposal_id": snapshot.get("proposal_id") or values.get("proposal_id"),
+            "user_id": snapshot.get("user_id") or values.get("user_id"),
             "exp_desc": snapshot.get("exp_desc") or values.get("exp_desc"),
+            "sample_no": snapshot.get("exp_desc") or values.get("exp_desc"),
             "beamsize": snapshot.get("beamsize") or values.get("beamsize"),
+            "soft_runstarttime": snapshot.get("soft_runstarttime") or values.get("soft_runstarttime"),
+            "soft_runendtime": snapshot.get("soft_runendtime") or values.get("soft_runendtime"),
+            "soft_runtime": snapshot.get("soft_runtime") if snapshot.get("soft_runtime") is not None else values.get("soft_runtime"),
+            "soft_beamtime": snapshot.get("soft_beamtime") if snapshot.get("soft_beamtime") is not None else values.get("soft_beamtime"),
             "ctrl_stat": values.get("ctrl_stat"),
             "magnet": values.get("magnet"),
             "door": values.get("door"),
             "door_state": "OPEN" if snapshot.get("door") == 0 else "CLOSED",
             "shutter_on": values.get("shutter_on"),
             "shutter_off": values.get("shutter_off"),
-            "shutter_open": bool(snapshot.get("t0_ms") is not None),
+            "shtr_on": snapshot.get("shtr_on", 0),
+            "shtr_off": snapshot.get("shtr_off", 0),
+            "shutter_open": snapshot.get("shutter_open", False),
+            "shutter_text": snapshot.get("shutter_text"),
             "pending_run_id": snapshot.get("pending_run_id"),
             "pending_sample_no": snapshot.get("pending_sample_no"),
             "settings": self.db.get_settings(),
@@ -214,13 +261,17 @@ async def lifespan(app: FastAPI):
     connected = STATE.start()
     STATE.db.log_event(
         "Web服务启动",
-        detail=json.dumps({"connected": connected, "port": PORT}, ensure_ascii=False),
+        category="INTERLOCK",
+        message="Web 服务已启动：监听 0.0.0.0:%d，EPICS 只读通道%s"
+                % (PORT, "全部连通" if connected else "部分未连通，等待自动重连"),
     )
     try:
         yield
     finally:
         STATE.stop()
-        STATE.db.log_event("Web服务停止")
+        STATE.db.log_event(
+            "Web服务停止", category="INTERLOCK", message="Web 服务已停止监听"
+        )
 
 
 app = FastAPI(title="ANIS BL11 By-Shutter Recorder", lifespan=lifespan)
@@ -260,7 +311,20 @@ def api_logs(
     items = STATE.db.list_logs(limit=limit, category=category)
     for item in items:
         item["time_text"] = ms_to_text(item.get("ts_ms"))
+        if not item.get("message"):
+            item["message"] = item.get("event") or ""
     return {"ok": True, "items": items}
+
+
+@app.post("/api/logs/clear")
+def api_logs_clear():
+    removed = STATE.db.clear_logs()
+    STATE.db.log_event(
+        "日志清空",
+        category="CONFIG",
+        message="操作员清空了审计日志（保留 Run 台账）",
+    )
+    return {"ok": True, "removed": removed}
 
 
 @app.post("/api/runs/{run_id}/confirm")
@@ -280,22 +344,11 @@ def api_confirm_run(run_id: int, payload: ConfirmPayload | None = None):
     return {"ok": True, "run": updated}
 
 
-@app.post("/api/sample/increment")
-def api_sample_increment():
-    sample_no, run_id = STATE.db.bump_pending_sample()
-    STATE.db.log_event(
-        "样品编号手动递增",
-        value=sample_no,
-        detail="pending_run_id=%s" % run_id,
-        run_id=run_id,
-    )
-    return {"ok": True, "sample_no": sample_no, "run_id": run_id,
-            "settings": STATE.db.get_settings()}
-
-
 @app.post("/api/settings")
 def api_settings(payload: SettingsPayload):
     updates = {key: value for key, value in payload.model_dump().items() if value not in (None, "")}
+    allowed = {"operator", "leaders", "participants"}
+    updates = {key: value for key, value in updates.items() if key in allowed}
     if not updates:
         return {"ok": True, "settings": STATE.db.get_settings()}
     settings = STATE.db.update_settings(updates)
