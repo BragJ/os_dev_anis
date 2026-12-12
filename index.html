@@ -32,6 +32,12 @@
       50% { border-color: rgba(244, 63, 94, 0.25); box-shadow: 0 0 4px rgba(244, 63, 94, 0.05); }
     }
     .door-glow { animation: door-glow 2s infinite; }
+    /* 深色主题下 datetime-local 日历图标高亮，避免默认黑色图标不可见 */
+    input[type="datetime-local"] { color-scheme: dark; }
+    input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+      filter: invert(75%) sepia(60%) saturate(600%) hue-rotate(175deg);
+      cursor: pointer;
+    }
   </style>
 </head>
 <body class="bg-[#090d16] text-slate-100 min-h-screen flex flex-col antialiased selection:bg-sky-500 selection:text-white">
@@ -306,6 +312,7 @@
             </div>
           </div>
         </div>
+
       </section>
 
       <!-- ================= 右侧 5 列：实验课题信息与双角色值班人员配置 ================= -->
@@ -572,11 +579,11 @@
             <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
               <div class="md:col-span-3">
                 <label class="block text-xs text-slate-300 font-medium mb-1.5">开始时间 (Start Time)</label>
-                <input type="text" id="btStartInput" placeholder="例如 2026-12-12 08:00:00" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm font-mono text-sky-300 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+                <input type="datetime-local" step="1" id="btStartInput" onclick="if(this.showPicker) this.showPicker()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm font-mono text-sky-300 focus:border-sky-500 focus:outline-none cursor-pointer">
               </div>
               <div class="md:col-span-3">
                 <label class="block text-xs text-slate-300 font-medium mb-1.5">结束时间 (End Time)</label>
-                <input type="text" id="btEndInput" placeholder="例如 2026-12-12 12:30:00" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm font-mono text-sky-300 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+                <input type="datetime-local" step="1" id="btEndInput" onclick="if(this.showPicker) this.showPicker()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm font-mono text-sky-300 focus:border-sky-500 focus:outline-none cursor-pointer">
               </div>
               <div class="md:col-span-3">
                 <label class="block text-xs text-slate-300 font-medium mb-1.5">课题/用户备注 (可选)</label>
@@ -592,13 +599,13 @@
               </div>
             </div>
 
-            <!-- 单段结果展示卡片 -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5 bg-slate-950/90 border border-slate-800 rounded-lg p-4 font-mono">
+            <!-- 单段结果展示卡片：有效秒数 / 折算小时 / UTC 窗口 -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5 bg-slate-950/90 border border-slate-800 rounded-lg p-4 font-mono">
               <div>
                 <div class="text-xs text-slate-400 font-sans">有效束流时间 (SUM 汇总)</div>
                 <div class="mt-1.5 flex items-baseline gap-1.5">
                   <span id="btResValue" class="text-3xl font-extrabold text-emerald-400">--</span>
-                  <span class="text-xs text-slate-400" id="btResUnit">min</span>
+                  <span class="text-xs text-slate-400" id="btResUnit">s</span>
                 </div>
               </div>
               <div>
@@ -606,13 +613,6 @@
                 <div class="mt-1.5 flex items-baseline gap-1.5">
                   <span id="btResHours" class="text-2xl font-bold text-sky-300">--</span>
                   <span class="text-xs text-slate-400">h</span>
-                </div>
-              </div>
-              <div>
-                <div class="text-xs text-slate-400 font-sans">匹配数据库记录数</div>
-                <div class="mt-1.5 flex items-baseline gap-1.5">
-                  <span id="btResRows" class="text-2xl font-bold text-amber-300">--</span>
-                  <span class="text-xs text-slate-400">条</span>
                 </div>
               </div>
               <div>
@@ -654,7 +654,7 @@
               <div class="flex flex-wrap items-center gap-5">
                 <span>已导入时段: <strong id="btBatchTotalCount" class="text-white">0</strong> 条</span>
                 <span>成功核算: <strong id="btBatchOkCount" class="text-emerald-400">0</strong> 条</span>
-                <span>累计有效束流时间: <strong id="btBatchSumVal" class="text-emerald-400 text-base">0.000</strong> <span class="text-slate-400">min</span> (<strong id="btBatchSumHours" class="text-sky-300 text-sm">0.00</strong> <span class="text-slate-400">h</span>)</span>
+                <span>累计有效束流时间: <strong id="btBatchSumVal" class="text-emerald-400 text-base">0</strong> <span class="text-slate-400">s</span> (<strong id="btBatchSumHours" class="text-sky-300 text-sm">0.00</strong> <span class="text-slate-400">h</span>)</span>
               </div>
               <span id="btBatchStatusHint" class="text-slate-400 font-sans">请先上传文件或下载模板填写后导入</span>
             </div>
@@ -669,19 +669,62 @@
                     <th class="py-2.5 px-3">原始开始时间</th>
                     <th class="py-2.5 px-3">原始结束时间</th>
                     <th class="py-2.5 px-3 text-sky-300">查询 UTC 区间</th>
-                    <th class="py-2.5 px-3 text-right">命中记录数</th>
-                    <th class="py-2.5 px-3 text-right text-emerald-400">有效束流时间 (min)</th>
+                    <th class="py-2.5 px-3 text-right text-emerald-400">有效束流时间 (s)</th>
                     <th class="py-2.5 px-3 text-right text-sky-300">折算小时 (h)</th>
                     <th class="py-2.5 px-3">核算状态</th>
                   </tr>
                 </thead>
                 <tbody id="btBatchTableBody" class="divide-y divide-slate-800/70 font-mono">
                   <tr>
-                    <td colspan="9" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据，请选择 CSV 或 Excel 文件</td>
+                    <td colspan="8" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据，请选择 CSV 或 Excel 文件</td>
                   </tr>
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+
+        <!-- 有效束流时间查阅历史台账（已固化入库 · 永久留存，不提供删除） -->
+        <div class="bg-[#0e1626] border border-slate-800 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <i class="ph ph-clock-counter-clockwise text-xl"></i>
+              </div>
+              <div>
+                <h2 class="font-bold text-base text-white">有效束流时间查阅历史台账（已固化入库 · 永久留存）</h2>
+                <p class="text-xs text-slate-400">每次成功核算自动写入本地 SQLite，页面刷新或服务重启后仍完整留存</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="loadBeamTimeHistory()" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all">
+                <i class="ph ph-arrows-clockwise text-base"></i> 刷新列表
+              </button>
+              <a href="/api/beam-time/history/export" class="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-all">
+                <i class="ph ph-file-csv text-base"></i> 导出历史 CSV
+              </a>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto max-h-96 border border-slate-800 rounded-lg">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead class="sticky top-0 bg-slate-900 text-slate-200 font-mono border-b border-slate-800">
+                <tr>
+                  <th class="py-2.5 px-3 whitespace-nowrap">序号 / ID</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">查阅时间</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">核算方式</th>
+                  <th class="py-2.5 px-3">课题 / 用户备注</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">起止 UTC 时间窗口</th>
+                  <th class="py-2.5 px-3 text-right whitespace-nowrap text-emerald-400">有效束流时间 (s)</th>
+                  <th class="py-2.5 px-3 text-right whitespace-nowrap text-sky-300">折算小时 (h)</th>
+                </tr>
+              </thead>
+              <tbody id="btHistoryTableBody" class="divide-y divide-slate-800/70 font-mono">
+                <tr>
+                  <td colspan="7" class="py-6 px-3 text-center text-slate-400 font-sans">正在加载查阅历史…</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -722,6 +765,8 @@
 
     window.onload = function () {
       initClock();
+      initBeamTimeInputs();
+      loadBeamTimeHistory();
       renderStaffSelectors();
       renderRunTable();
       pollState();
@@ -751,6 +796,7 @@
         viewBeamtime.classList.remove('hidden');
         navBeamtime.className = navBeamtimeActive;
         navMonitor.className = navIdle;
+        loadBeamTimeHistory();
       }
     }
 
@@ -1119,13 +1165,45 @@
       }
     }
 
+    // 把 "YYYY-MM-DD HH:MM(:SS)" 或带微秒的时间串转换为 datetime-local 需要的 "YYYY-MM-DDTHH:MM:SS"
+    function toDateTimeLocalValue(raw) {
+      const s = String(raw || '').trim().replace(/\//g, '-');
+      if (!s || s === '--') return '';
+      const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
+      if (!m) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${m[1]}-${pad(m[2])}-${pad(m[3])}T${pad(m[4])}:${pad(m[5])}:${pad(m[6] || 0)}`;
+    }
+
+    // 页面初始化：结束时间 = 当前 UTC（秒级），开始时间 = 1 小时前
+    function initBeamTimeInputs() {
+      const startEl = $('btStartInput');
+      const endEl = $('btEndInput');
+      if (!startEl || !endEl) return;
+      const now = new Date();
+      const end = new Date(Date.UTC(
+        now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(),
+        now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds()
+      ));
+      const start = new Date(end.getTime() - 3600 * 1000);
+      const fmt = (d) => d.toISOString().replace(/\.\d{3}Z$/, '').replace('Z', '');
+      startEl.value = fmt(start);
+      endEl.value = fmt(end);
+    }
+
     function fillCurrentRunTime() {
       const s = $('cfgRunStart').innerText.trim();
       const e = $('cfgRunEnd').innerText.trim();
       const prop = $('cfgProposal').innerText.trim();
       const desc = $('cfgSample').innerText.trim();
-      if (s && s !== '--') $('btStartInput').value = s;
-      if (e && e !== '--') $('btEndInput').value = e;
+      const startLocal = toDateTimeLocalValue(s);
+      const endLocal = toDateTimeLocalValue(e);
+      if (startLocal) $('btStartInput').value = startLocal;
+      if (endLocal) $('btEndInput').value = endLocal;
+      if (!startLocal && !endLocal) {
+        showToast('流控卡片暂无可用的起止时间，请手动选择');
+        return;
+      }
       if ((prop && prop !== '--') || (desc && desc !== '--')) {
         $('btLabelInput').value = [prop !== '--' ? prop : '', desc !== '--' ? desc : ''].filter(Boolean).join(' / ');
       }
@@ -1143,7 +1221,7 @@
         const d = new Date(Number(s));
         return formatUtcDate(d);
       }
-      const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+      const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.\d+)?)?)?$/);
       if (!m) return null;
       const year = Number(m[1]), month = Number(m[2]) - 1, day = Number(m[3]);
       const hour = Number(m[4] || 0), min = Number(m[5] || 0), sec = Number(m[6] || 0);
@@ -1184,26 +1262,24 @@
       btn.disabled = true;
       btn.innerHTML = '<i class="ph ph-spinner animate-spin text-lg"></i> 核算中…';
 
+      const label = $('btLabelInput').value.trim();
       try {
-        const url = `/api/beam-time?start=${encodeURIComponent(startUtc)}&end=${encodeURIComponent(endUtc)}`;
+        const url = `/api/beam-time?start=${encodeURIComponent(startUtc)}&end=${encodeURIComponent(endUtc)}&label=${encodeURIComponent(label)}`;
         const resp = await fetch(url, { cache: 'no-store' });
         if (!resp.ok) {
           const errText = await resp.text();
           throw new Error(`HTTP ${resp.status}: ${errText || '接口未就绪'}`);
         }
         const data = await resp.json();
-        const totalMin = Number(data.total_proton_num ?? data.beam_time_min ?? data.total ?? 0);
-        const rowsCount = data.sample_count ?? data.rows ?? '--';
-
-        $('btResValue').innerText = totalMin.toFixed(3);
-        $('btResHours').innerText = (totalMin / 60).toFixed(3);
-        $('btResRows').innerText = rowsCount;
+        const totalSec = Math.round(Number(data.beam_seconds ?? data.total_proton_num ?? 0) || 0);
+        $('btResValue').innerText = String(totalSec);
+        $('btResHours').innerText = (totalSec / 3600).toFixed(2);
         $('btResUtcWindow').innerText = `${startUtc} ~ ${endUtc}`;
-        showToast('有效束流时间核算完成');
+        loadBeamTimeHistory();
+        showToast(`有效束流时间核算完成：${totalSec} s`);
       } catch (err) {
         $('btResValue').innerText = '--';
         $('btResHours').innerText = '--';
-        $('btResRows').innerText = '--';
         $('btResUtcWindow').innerText = `${startUtc} ~ ${endUtc} (待后端 /api/beam-time 接入)`;
         showToast('查询失败：' + err.message);
       } finally {
@@ -1264,14 +1340,13 @@
 
           $('btBatchTotalCount').innerText = batchParsedRows.length;
           $('btBatchOkCount').innerText = '0';
-          $('btBatchSumVal').innerText = '0.000';
+          $('btBatchSumVal').innerText = '0';
           $('btBatchSumHours').innerText = '0.00';
           $('btBatchStatusHint').innerText = `已识别 ${batchParsedRows.length} 个时间段，点击「开始批量核算」执行查询`;
           renderBatchPreviewRows(batchParsedRows.map(r => ({
             ...r,
             start_utc: '--',
             end_utc: '--',
-            sample_count: '--',
             beam_time_min: null,
             status: '待核算'
           })));
@@ -1338,8 +1413,7 @@
             const d = await r.json();
             resultMap.set(item.index, {
               index: item.index,
-              total_proton_num: d.total_proton_num ?? d.beam_time_min ?? d.total ?? 0,
-              sample_count: d.sample_count ?? d.rows ?? 0,
+              total_proton_num: d.beam_seconds ?? d.total_proton_num ?? 0,
               status: '已完成'
             });
           }
@@ -1349,18 +1423,17 @@
         let totalSum = 0;
         batchResultRows = prepared.map((item) => {
           if (item.error) {
-            return { ...item, sample_count: 0, beam_time_min: null, status: item.error };
+            return { ...item, beam_time_min: null, status: item.error };
           }
           const matched = resultMap.get(item.index);
           if (!matched || matched.error) {
-            return { ...item, sample_count: 0, beam_time_min: null, status: (matched && matched.error) || '查询失败' };
+            return { ...item, beam_time_min: null, status: (matched && matched.error) || '查询失败' };
           }
-          const val = Number(matched.total_proton_num ?? matched.beam_time_min ?? 0);
+          const val = Math.round(Number(matched.beam_seconds ?? matched.total_proton_num ?? matched.beam_time_min ?? 0) || 0);
           okCount++;
           totalSum += val;
           return {
             ...item,
-            sample_count: matched.sample_count ?? 0,
             beam_time_min: val,
             status: matched.status || '已完成'
           };
@@ -1368,12 +1441,13 @@
 
         $('btBatchTotalCount').innerText = batchResultRows.length;
         $('btBatchOkCount').innerText = okCount;
-        $('btBatchSumVal').innerText = totalSum.toFixed(3);
-        $('btBatchSumHours').innerText = (totalSum / 60).toFixed(2);
+        $('btBatchSumVal').innerText = String(totalSum);
+        $('btBatchSumHours').innerText = (totalSum / 3600).toFixed(2);
         $('btBatchStatusHint').innerText = `批量核算完成：${okCount}/${batchResultRows.length} 条有效`;
         $('btnExportBatch').disabled = batchResultRows.length === 0;
         renderBatchPreviewRows(batchResultRows);
-        showToast(`批量核算完成，累计 ${totalSum.toFixed(3)} min`);
+        loadBeamTimeHistory();
+        showToast(`批量核算完成，累计 ${totalSum} s`);
       } catch (err) {
         showToast('批量核算失败：' + err.message);
         $('btBatchStatusHint').innerText = '批量核算失败，请确认后端数据库连接与 /api/beam-time 接口';
@@ -1386,13 +1460,13 @@
     function renderBatchPreviewRows(rows) {
       const tbody = $('btBatchTableBody');
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="9" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据</td></tr>';
         return;
       }
       tbody.innerHTML = rows.map((r) => {
         const isOk = r.beam_time_min !== null && !Number.isNaN(r.beam_time_min);
-        const minStr = isOk ? Number(r.beam_time_min).toFixed(3) : '--';
-        const hrStr = isOk ? (Number(r.beam_time_min) / 60).toFixed(3) : '--';
+        const secStr = isOk ? String(Math.round(Number(r.beam_time_min))) : '--';
+        const hrStr = isOk ? (Number(r.beam_time_min) / 3600).toFixed(2) : '--';
         const utcRange = (r.start_utc && r.end_utc && r.start_utc !== '--') ? `${r.start_utc} ~ ${r.end_utc}` : '--';
         return `
           <tr class="hover:bg-slate-800/40 text-slate-200">
@@ -1401,8 +1475,7 @@
             <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(r.raw_start || '--')}</td>
             <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(r.raw_end || '--')}</td>
             <td class="py-2 px-3 text-sky-300 whitespace-nowrap">${escapeHtml(utcRange)}</td>
-            <td class="py-2 px-3 text-right">${r.sample_count ?? '--'}</td>
-            <td class="py-2 px-3 text-right font-bold text-emerald-400">${minStr}</td>
+            <td class="py-2 px-3 text-right font-bold text-emerald-400">${secStr}</td>
             <td class="py-2 px-3 text-right text-sky-300">${hrStr}</td>
             <td class="py-2 px-3 font-sans">
               <span class="px-2 py-0.5 rounded text-[11px] ${
@@ -1417,12 +1490,12 @@
 
     function exportBatchResultCsv() {
       if (!batchResultRows.length) return;
-      const header = ['序号', '用户/课题/备注', '原始开始时间', '原始结束时间', 'UTC开始时间', 'UTC结束时间', '命中记录数', '有效束流时间(min)', '折算小时(h)', '状态'];
+      const header = ['序号', '用户/课题/备注', '原始开始时间', '原始结束时间', 'UTC开始时间', 'UTC结束时间', '有效束流时间(s)', '折算小时(h)', '状态'];
       const lines = [header.join(',')];
-      let sumMin = 0;
+      let sumSec = 0;
       batchResultRows.forEach((r) => {
         const isOk = r.beam_time_min !== null && !Number.isNaN(r.beam_time_min);
-        if (isOk) sumMin += Number(r.beam_time_min);
+        if (isOk) sumSec += Math.round(Number(r.beam_time_min));
         lines.push([
           r.index,
           `"${String(r.label || '').replace(/"/g, '""')}"`,
@@ -1430,13 +1503,12 @@
           `"${r.raw_end || ''}"`,
           `"${r.start_utc || ''}"`,
           `"${r.end_utc || ''}"`,
-          r.sample_count ?? 0,
-          isOk ? Number(r.beam_time_min).toFixed(3) : '',
-          isOk ? (Number(r.beam_time_min) / 60).toFixed(3) : '',
+          isOk ? Math.round(Number(r.beam_time_min)) : '',
+          isOk ? (Number(r.beam_time_min) / 3600).toFixed(2) : '',
           `"${r.status || ''}"`
         ].join(','));
       });
-      lines.push(['总计', '', '', '', '', '', '', sumMin.toFixed(3), (sumMin / 60).toFixed(3), ''].join(','));
+      lines.push(['总计', '', '', '', '', '', sumSec, (sumSec / 3600).toFixed(2), ''].join(','));
 
       const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -1448,6 +1520,50 @@
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       showToast('已导出批量核算结果 CSV');
+    }
+
+    // ================= 有效束流时间查阅历史（本地 SQLite 永久留存） =================
+    async function loadBeamTimeHistory() {
+      const tbody = $('btHistoryTableBody');
+      if (!tbody) return;
+      try {
+        const resp = await fetch('/api/beam-time/history?limit=200', { cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        renderBeamTimeHistoryRows(data.items || []);
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-6 px-3 text-center text-rose-300 font-sans">历史记录加载失败：${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderBeamTimeHistoryRows(items) {
+      const tbody = $('btHistoryTableBody');
+      if (!tbody) return;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="py-6 px-3 text-center text-slate-400 font-sans">暂无查阅历史，完成一次核算后自动入库</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map((r) => {
+        const secs = Math.round(Number(r.beam_seconds ?? 0) || 0);
+        const hours = Number(r.beam_hours ?? secs / 3600).toFixed(2);
+        const modeClass = r.mode === '批量导入'
+          ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+          : 'bg-sky-500/15 text-sky-300 border border-sky-500/30';
+        const utcRange = `${r.start_utc || '--'} ~ ${r.end_utc || '--'}`;
+        return `
+          <tr class="hover:bg-slate-800/40 text-slate-200">
+            <td class="py-2 px-3 text-slate-400">#${r.id ?? '--'}</td>
+            <td class="py-2 px-3 text-slate-300 whitespace-nowrap">${escapeHtml(r.created_at || '--')}</td>
+            <td class="py-2 px-3 font-sans whitespace-nowrap">
+              <span class="px-2 py-0.5 rounded text-[11px] ${modeClass}">${escapeHtml(r.mode || '--')}</span>
+            </td>
+            <td class="py-2 px-3 font-sans text-amber-300">${escapeHtml(r.label || '--')}</td>
+            <td class="py-2 px-3 whitespace-nowrap text-sky-300">${escapeHtml(utcRange)}</td>
+            <td class="py-2 px-3 text-right font-bold text-emerald-400">${secs}</td>
+            <td class="py-2 px-3 text-right text-sky-300">${hours}</td>
+          </tr>
+        `;
+      }).join('');
     }
 
     function setText(id, value) {
