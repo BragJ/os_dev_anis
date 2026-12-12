@@ -6,6 +6,12 @@ __pycache__/
 # 本地数据库与运行输出
 data/
 logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# 本地环境配置
+.env
 
 # 导出文件
 *.csv
