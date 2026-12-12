@@ -316,7 +316,7 @@
             <div>
               <div class="text-xs text-slate-300 font-medium mb-1.5 flex items-center justify-between">
                 <span>Experiment Description</span>
-                <span class="text-[11px] text-amber-400 font-mono" title="EXP_IB1_ANIS:SOFT:sample_name">sample_name</span>
+                <span class="text-[11px] text-amber-400 font-mono" title="EXP_IB1_ANIS:SOFT:exp_desc">exp_desc</span>
               </div>
               <div id="cfgSample" class="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-sm text-amber-300 font-mono font-bold truncate">--</div>
             </div>
@@ -730,7 +730,7 @@
         当前绑定 Run <strong class="text-sky-400">${runText}</strong> |
         课题: <strong class="text-white">${escapeHtml(d.proposal_id || '--')}</strong> |
         用户: <strong class="text-sky-300">${escapeHtml(d.user_id || '--')}</strong> |
-        实验描述: <strong class="text-amber-300">${escapeHtml(d.sample_no || d.exp_desc || '--')}</strong> |
+        实验描述: <strong class="text-amber-300">${escapeHtml(d.exp_desc || '--')}</strong> |
         孔道: <strong class="text-emerald-300">${escapeHtml(comboText)}</strong> |
         束斑: <strong class="text-emerald-300">${escapeHtml(d.beamsize || '--')}</strong>
       `;
@@ -807,7 +807,7 @@
     function renderFlowPanel(d) {
       setText('cfgProposal', d.proposal_id);
       setText('cfgUserId', d.user_id);
-      setText('cfgSample', d.sample_no || d.exp_desc);
+      setText('cfgSample', d.exp_desc);
       setText('cfgBeamsize', d.beamsize);
       setText('cfgRunStart', d.soft_runstarttime);
       setText('cfgRunEnd', d.soft_runendtime);
@@ -862,7 +862,7 @@
       const el = $(id);
       if (!el) return;
       const raw = (value === null || value === undefined) ? '' : String(value).replace(/\0/g, '').trim();
-      const invalid = raw === '' || /^(null|n\/a|none|nan|undefined|1211)$/i.test(raw);
+      const invalid = raw === '' || /^(null|n\/a|none|nan|undefined)$/i.test(raw);
       const text = invalid ? '--' : raw;
       el.innerText = text;
       el.title = text;
@@ -930,7 +930,7 @@
           <td class="py-2.5 px-2.5 font-bold whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-sky-400'}">#${r.run_no ?? '--'}</td>
           <td class="py-2.5 px-2.5 whitespace-nowrap">${escapeHtml(r.proposal_id || '--')}</td>
           <td class="py-2.5 px-2.5 text-sky-300 whitespace-nowrap">${escapeHtml(r.user_id || '--')}</td>
-          <td class="py-2.5 px-2.5 whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-amber-300 font-semibold'}">${escapeHtml(r.sample_no || '--')}</td>
+          <td class="py-2.5 px-2.5 whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-amber-300 font-semibold'}">${escapeHtml(r.exp_desc || '--')}</td>
           <td class="py-2.5 px-2.5">
             <div class="text-emerald-300 font-semibold whitespace-nowrap">${escapeHtml(r.channels || '--')}</div>
             <div class="text-[11px] text-slate-400 whitespace-nowrap">${escapeHtml(r.code || '')} · 束斑 ${escapeHtml(r.beamsize || '--')}</div>

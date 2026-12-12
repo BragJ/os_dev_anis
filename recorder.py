@@ -29,7 +29,6 @@ PV_RUN_NO = "EXP_IB1_ANIS:SOFT:run_no"
 PV_PROPOSAL = "EXP_IB1_ANIS:SOFT:proposal_id"
 PV_USER_ID = "EXP_IB1_ANIS:SOFT:user_id"
 PV_EXP_DESC = "EXP_IB1_ANIS:SOFT:exp_desc"
-PV_SAMPLE_NAME = "EXP_IB1_ANIS:SOFT:sample_name"
 PV_BEAMSIZE = "EXP_IB1_ANIS:SOFT:beamsize"
 PV_RUN_START = "EXP_IB1_ANIS:SOFT:runstarttime"
 PV_RUN_END = "EXP_IB1_ANIS:SOFT:runendtime"
@@ -64,7 +63,6 @@ MONITORED_PVS = (
     PV_PROPOSAL,
     PV_USER_ID,
     PV_EXP_DESC,
-    PV_SAMPLE_NAME,
     PV_BEAMSIZE,
     PV_RUN_START,
     PV_RUN_END,
@@ -85,7 +83,6 @@ SNAPSHOT_PVS = (
     PV_PROPOSAL,
     PV_USER_ID,
     PV_EXP_DESC,
-    PV_SAMPLE_NAME,
     PV_BEAMSIZE,
     PV_RUNTIME,
     PV_BEAMTIME,
@@ -137,8 +134,6 @@ def _clean_text(value) -> str | None:
         return None
     text = text.replace("\x00", "").strip().strip("'\"")
     if not text or text.upper() in {"NULL", "N/A", "NONE", "NAN", "UNDEF"}:
-        return None
-    if text.isdigit():
         return None
     return text
 
@@ -352,7 +347,7 @@ class AnisRecorder:
             gongkuang=parsed,
             proposal_id=session.get("proposal_id"),
             user_id=session.get("user_id"),
-            exp_desc=_clean_text(session.get("sample_no")) or _clean_text(session.get("exp_desc")),
+            exp_desc=_clean_text(self._last_values.get(PV_EXP_DESC)) or _clean_text(session.get("exp_desc")),
             beamsize=session.get("beamsize"),
             run_start=session.get("soft_runstarttime"),
             runtime=_as_float(session.get("soft_runtime")),
@@ -516,8 +511,8 @@ class AnisRecorder:
             "soft_beamtime": _as_float(values.get(PV_BEAMTIME)),
             "gongkuang": parsed.as_dict() if parsed else None,
             "proposal_id": run_snapshot.proposal_id if run_snapshot else _text(values.get(PV_PROPOSAL)),
-            "exp_desc": _clean_text(values.get(PV_SAMPLE_NAME)),
-            "sample_no": _clean_text(values.get(PV_SAMPLE_NAME)),
+            "exp_desc": _clean_text(values.get(PV_EXP_DESC)),
+            "sample_no": _clean_text(values.get(PV_EXP_DESC)),
             "beamsize": run_snapshot.beamsize if run_snapshot else _text(values.get(PV_BEAMSIZE)),
             "pending_run_id": pending["id"] if pending else None,
             "pending_sample_no": pending.get("sample_no") if pending else None,
@@ -648,7 +643,7 @@ class AnisRecorder:
                     self._on_shutter_off_edge(prev_state, new_state, local_ms)
         elif name == PV_RUN_NO:
             self._on_run_no_change(previous, value, local_ms)
-        elif name in (PV_PROPOSAL, PV_USER_ID, PV_EXP_DESC, PV_SAMPLE_NAME, PV_BEAMSIZE):
+        elif name in (PV_PROPOSAL, PV_USER_ID, PV_EXP_DESC, PV_BEAMSIZE):
             self._on_flow_config_change(name, previous, value, local_ms)
         else:
             # 其余为连续模拟量（三路通量/注量、功率、流控时间等），只更新缓存不写库。
@@ -680,7 +675,6 @@ class AnisRecorder:
             PV_PROPOSAL: "课题编号",
             PV_USER_ID: "用户 ID",
             PV_EXP_DESC: "实验描述",
-            PV_SAMPLE_NAME: "实验描述",
             PV_BEAMSIZE: "束斑尺寸",
         }.get(name, "流控信息")
         self.db.log_event(
@@ -695,7 +689,7 @@ class AnisRecorder:
     def _on_door_edge(self, previous: int, current: int, ts_ms: int) -> None:
         if previous == 1 and current == 0:
             self._last_door_open_ms = int(ts_ms)
-            sample_no = _clean_text(self._read(PV_SAMPLE_NAME))
+            sample_no = _clean_text(self._read(PV_EXP_DESC))
             run_id = self.db.mark_door_open(ts_ms, sample_no)
             self.db.log_event(
                 "屏蔽门开启",
@@ -708,7 +702,7 @@ class AnisRecorder:
             )
         elif previous == 0 and current == 1:
             self._last_door_close_ms = int(ts_ms)
-            sample_no = _clean_text(self._read(PV_SAMPLE_NAME))
+            sample_no = _clean_text(self._read(PV_EXP_DESC))
             run_id = self.db.mark_door_closed(ts_ms, sample_no)
             self.db.log_event(
                 "屏蔽门关闭",
@@ -753,7 +747,7 @@ class AnisRecorder:
         parsed = self._record_gongkuang(gongkuang_raw, t0_ms)
         proposal_id = _text(self._read(PV_PROPOSAL))
         user_id = _text(self._read(PV_USER_ID))
-        exp_desc = _clean_text(self._read(PV_SAMPLE_NAME))
+        exp_desc = _clean_text(self._read(PV_EXP_DESC))
         beamsize = _text(self._read(PV_BEAMSIZE))
         run_start = _as_text_value(self._read(PV_RUN_START))
         runtime = _as_float(self._read(PV_RUNTIME))

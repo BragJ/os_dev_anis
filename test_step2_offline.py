@@ -36,7 +36,6 @@ from recorder import (
     PV_RUN_NO,
     PV_RUN_START,
     PV_RUNTIME,
-    PV_SAMPLE_NAME,
     PV_SHUTTER_OFF,
     PV_SHUTTER_ON,
     PV_TOTAL_A,
@@ -281,22 +280,21 @@ class RecorderTest(unittest.TestCase):
         self._fire_and_wait(PV_DOOR, 0)
         self._fire_and_wait(PV_DOOR, 1)
 
-    def test_sample_name_null_falls_back_to_dash(self):
-        """sample_name 为 NULL 时，状态接口不得把占位值当成实验描述。"""
-        self.factory.values[PV_SAMPLE_NAME] = "NULL"
+    def test_exp_desc_null_falls_back_to_dash(self):
+        """exp_desc 为 NULL 时，状态接口不得把占位值当成实验描述。"""
+        self.factory.values[PV_EXP_DESC] = "NULL"
         self.assertTrue(self.recorder.start())
         state = self.recorder.snapshot_state()
         self.assertIsNone(state["exp_desc"])
         self.assertIsNone(state["sample_no"])
 
-    def test_numeric_exp_desc_placeholder_is_rejected(self):
-        """纯数字 exp_desc 占位值（如 1211）不得作为实验描述。"""
+    def test_exp_desc_value_is_passed_through(self):
+        """exp_desc 原值（包括 1211）应同时进入状态与台账字段。"""
         self.factory.values[PV_EXP_DESC] = "1211"
-        self.factory.values[PV_SAMPLE_NAME] = "B04"
         self.assertTrue(self.recorder.start())
         state = self.recorder.snapshot_state()
-        self.assertEqual(state["exp_desc"], "B04")
-        self.assertEqual(state["sample_no"], "B04")
+        self.assertEqual(state["exp_desc"], "1211")
+        self.assertEqual(state["sample_no"], "1211")
 
         self._fire_and_wait(PV_SHUTTER_ON, 1)
         self.assertEqual(self.db.latest_run()["status"], STATUS_BEAM_ON)
