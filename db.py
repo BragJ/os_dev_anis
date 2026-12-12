@@ -147,6 +147,8 @@ class AnisDB:
         self._lock = threading.RLock()
         self._memory_conn: sqlite3.Connection | None = None
         self._init_schema()
+        # 注量仅在 t1 结单时冻结，启动即清理任何未结单行的历史底数残留。
+        self.clear_unfrozen_fluence_residue()
 
     def _connect(self) -> sqlite3.Connection:
         if self._memory:
@@ -380,15 +382,16 @@ class AnisDB:
         with self._lock:
             conn = self._connect()
             try:
+                # 注量在 t1 结单瞬间一次性冻结：仅允许写入尚未结单的行，
+                # 已归档（t1_ms 非空）的历史记录不会再被任何后续调用改写。
                 conn.execute(
                     "UPDATE runs SET status=?, classification=?, t1_ms=?, duration_s=?, "
-                    "fluence_a=COALESCE(?, fluence_a), fluence_b=COALESCE(?, fluence_b), "
-                    "fluence_c=COALESCE(?, fluence_c), "
+                    "fluence_a=?, fluence_b=?, fluence_c=?, "
                     "fluence_delta_a=?, fluence_delta_b=?, fluence_delta_c=?, "
                     "soft_runendtime=COALESCE(?, soft_runendtime), "
                     "soft_runtime=COALESCE(?, soft_runtime), "
                     "soft_beamtime=COALESCE(?, soft_beamtime), "
-                    "updated_ms=? WHERE id=?",
+                    "updated_ms=? WHERE id=? AND t1_ms IS NULL",
                     (
                         classification,
                         classification,
@@ -595,10 +598,48 @@ class AnisDB:
         with self._lock:
             conn = self._connect()
             try:
+                # 未结单会话的注量尚未冻结：清掉旧版本在 t0 写入的起始底数，
+                # 使其回到“待 t1 冻结”状态（无值时为 NULL）。
                 conn.execute(
-                    "UPDATE runs SET updated_ms=? WHERE id=?", (ts, int(run_id))
+                    "UPDATE runs SET updated_ms=?, fluence_a=NULL, fluence_b=NULL, "
+                    "fluence_c=NULL, fluence_delta_a=NULL, fluence_delta_b=NULL, "
+                    "fluence_delta_c=NULL WHERE id=? AND t1_ms IS NULL",
+                    (ts, int(run_id)),
                 )
                 conn.commit()
+            finally:
+                conn.close()
+
+    def clear_unfrozen_fluence(self, run_id: int) -> None:
+        """清理未结单 Run 的注量残留，已结单（t1_ms 非空）行永不改动。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE runs SET fluence_a=NULL, fluence_b=NULL, fluence_c=NULL, "
+                    "fluence_delta_a=NULL, fluence_delta_b=NULL, fluence_delta_c=NULL "
+                    "WHERE id=? AND t1_ms IS NULL",
+                    (int(run_id),),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def clear_unfrozen_fluence_residue(self) -> int:
+        """一次性清理所有未结单行的旧版 t0 注量底数，返回受影响行数。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "UPDATE runs SET fluence_a=NULL, fluence_b=NULL, fluence_c=NULL, "
+                    "fluence_delta_a=NULL, fluence_delta_b=NULL, fluence_delta_c=NULL "
+                    "WHERE t1_ms IS NULL AND (fluence_a IS NOT NULL "
+                    "OR fluence_b IS NOT NULL OR fluence_c IS NOT NULL "
+                    "OR fluence_delta_a IS NOT NULL OR fluence_delta_b IS NOT NULL "
+                    "OR fluence_delta_c IS NOT NULL)"
+                )
+                conn.commit()
+                return max(cur.rowcount, 0)
             finally:
                 conn.close()
 

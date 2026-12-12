@@ -778,9 +778,7 @@ class AnisRecorder:
         run_start = _as_text_value(self._read(PV_RUN_START))
         runtime = _as_float(self._read(PV_RUNTIME))
         beamtime = _as_float(self._read(PV_BEAMTIME))
-        fluence_a = _as_float(self._read(PV_TOTAL_A))
-        fluence_b = _as_float(self._read(PV_TOTAL_B))
-        fluence_c = _as_float(self._read(PV_TOTAL_C))
+        # 三档积分注量每个 Run 由 0 重新累积，t0 不采起始底数，留待 t1 冻结。
         door_open_ms, door_close_ms = self._pending_door_snapshot()
 
         snapshot = RunSnapshot(
@@ -794,9 +792,9 @@ class AnisRecorder:
             run_start=run_start,
             runtime=runtime,
             beamtime=beamtime,
-            fluence_a=fluence_a,
-            fluence_b=fluence_b,
-            fluence_c=fluence_c,
+            fluence_a=None,
+            fluence_b=None,
+            fluence_c=None,
             taken_ms=t0_ms,
         )
         active["snapshot"] = snapshot
@@ -820,9 +818,6 @@ class AnisRecorder:
                 "soft_beamtime": beamtime,
                 "door_open_ms": door_open_ms,
                 "door_close_ms": door_close_ms,
-                "fluence_a": fluence_a,
-                "fluence_b": fluence_b,
-                "fluence_c": fluence_c,
             },
         )
         active["run_id"] = run_id
@@ -832,13 +827,10 @@ class AnisRecorder:
             pv=PV_RUN_NO,
             value=run_no,
             category="SHUTTER",
-            message="Run #%s 快照锁定：样品 %s，课题 %s，孔道 %s，束斑 %s，A/B/C 初始注量 %s / %s / %s"
+            message="Run #%s 快照锁定：样品 %s，课题 %s，孔道 %s，束斑 %s，A/B/C 注量待 t1 冻结"
                     % ("--" if run_no is None else int(run_no), exp_desc or "--",
                        proposal_id or "--", parsed.channel_label if parsed else "--",
-                       beamsize or "--",
-                       "--" if fluence_a is None else round(fluence_a, 3),
-                       "--" if fluence_b is None else round(fluence_b, 3),
-                       "--" if fluence_c is None else round(fluence_c, 3)),
+                       beamsize or "--"),
             run_id=run_id,
         )
 
@@ -883,20 +875,12 @@ class AnisRecorder:
         duration_s = (ts_ms - t0_ms) / 1000.0
         run_no_t0 = snapshot.run_no if snapshot else None
 
-        fluence_end = {
+        # 关闭瞬间立即冻结三档积分注量（现场每个 Run 从 0 累积，无需减去 t0 底数）。
+        frozen = {
             "a": _as_float(self._read(PV_TOTAL_A)),
             "b": _as_float(self._read(PV_TOTAL_B)),
             "c": _as_float(self._read(PV_TOTAL_C)),
         }
-        fluence_start = {
-            "a": snapshot.fluence_a if snapshot else None,
-            "b": snapshot.fluence_b if snapshot else None,
-            "c": snapshot.fluence_c if snapshot else None,
-        }
-        fluence_delta = {}
-        for channel in ("a", "b", "c"):
-            end, start = fluence_end[channel], fluence_start[channel]
-            fluence_delta[channel] = (end - start) if (end is not None and start is not None) else None
 
         incremented = (
             run_no_t0 is not None
@@ -922,17 +906,18 @@ class AnisRecorder:
             self._active_run = None
             return
 
+        # delta 列与冻结值同步写入，避免沿用“需先记 t0 差值”的旧语义。
         self.db.finalize_run(
             run_id,
             ts_ms,
             duration_s,
             classification,
-            fluence_end_a=fluence_end["a"],
-            fluence_end_b=fluence_end["b"],
-            fluence_end_c=fluence_end["c"],
-            fluence_delta_a=fluence_delta["a"],
-            fluence_delta_b=fluence_delta["b"],
-            fluence_delta_c=fluence_delta["c"],
+            fluence_end_a=frozen["a"],
+            fluence_end_b=frozen["b"],
+            fluence_end_c=frozen["c"],
+            fluence_delta_a=frozen["a"],
+            fluence_delta_b=frozen["b"],
+            fluence_delta_c=frozen["c"],
             soft_runendtime=_as_text_value(self._read(PV_RUN_END)),
             soft_runtime=_as_float(self._read(PV_RUNTIME)),
             soft_beamtime=_as_float(self._read(PV_BEAMTIME)),
@@ -943,11 +928,11 @@ class AnisRecorder:
             pv=PV_SHUTTER_OFF,
             value=classification,
             category="SHUTTER",
-            message="Run #%s 已归档：时长 %.1f s，A/B/C 注量增量 %s / %s / %s，判定为「%s」"
+            message="Run #%s 已归档：时长 %.1f s，A/B/C 冻结注量 %s / %s / %s，判定为「%s」"
                     % ("--" if run_no_t0 is None else int(run_no_t0), duration_s,
-                       "--" if fluence_delta["a"] is None else round(fluence_delta["a"], 3),
-                       "--" if fluence_delta["b"] is None else round(fluence_delta["b"], 3),
-                       "--" if fluence_delta["c"] is None else round(fluence_delta["c"], 3),
+                       "--" if frozen["a"] is None else round(frozen["a"], 3),
+                       "--" if frozen["b"] is None else round(frozen["b"], 3),
+                       "--" if frozen["c"] is None else round(frozen["c"], 3),
                        classification),
             run_id=run_id,
         )
