@@ -183,6 +183,34 @@ def beamtime_error_response(exc: ProtonDBError) -> JSONResponse:
     )
 
 
+def beam_seconds_of(value) -> int:
+    """SUM 口径为秒：四舍五入取整。"""
+    try:
+        return int(round(float(value or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def beam_hours_of(seconds) -> float:
+    return round(int(seconds) / 3600.0, 2)
+
+
+def remember_beam_time(mode: str, label, start_utc: str, end_utc: str, value) -> None:
+    """把一次成功核算写入本地 SQLite 历史表；失败不影响接口返回。"""
+    seconds = beam_seconds_of(value)
+    try:
+        STATE.db.add_beam_time_history(
+            mode=mode,
+            label=label,
+            start_utc=start_utc,
+            end_utc=end_utc,
+            beam_seconds=seconds,
+            beam_hours=beam_hours_of(seconds),
+        )
+    except Exception as exc:  # noqa: BLE001 - 历史落库失败不应影响核算结果
+        print("记录束流时间历史失败：%s" % exc, file=sys.stderr)
+
+
 def read_pv(client: ReadOnlyPVClient):
     if not client:
         return None
@@ -376,27 +404,103 @@ def api_settings(payload: SettingsPayload):
 def api_beam_time(
     start: str | None = Query(default=None, max_length=64),
     end: str | None = Query(default=None, max_length=64),
+    label: str | None = Query(default=None, max_length=200),
 ):
     try:
         result = BEAMTIME.query_range(start, end)
     except ProtonDBError as exc:
         return beamtime_error_response(exc)
+    seconds = beam_seconds_of(result["total_proton_num"])
+    remember_beam_time("单段查询", label, result["start_utc"], result["end_utc"], result["total_proton_num"])
     return {
         "ok": True,
         "start_utc": result["start_utc"],
         "end_utc": result["end_utc"],
         "sample_count": result["sample_count"],
-        "total_proton_num": result["total_proton_num"],
+        "total_proton_num": seconds,
+        "beam_seconds": seconds,
+        "beam_hours": beam_hours_of(seconds),
+        "label": (label or "").strip() or "--",
     }
 
 
 @app.post("/api/beam-time/batch")
 def api_beam_time_batch(payload: BeamTimeBatchPayload):
+    batch_items = [
+        {**item.model_dump(), "label": (item.label or "").strip() or "--"}
+        for item in payload.items
+    ]
     try:
-        result = BEAMTIME.query_batch([item.model_dump() for item in payload.items])
+        result = BEAMTIME.query_batch(batch_items)
     except ProtonDBError as exc:
         return beamtime_error_response(exc)
-    return {"ok": True, "items": result["items"], "total_sum": result["total_sum"]}
+    items: list[dict] = []
+    total_seconds = 0
+    for item in result["items"]:
+        entry = dict(item)
+        if entry.get("status") == "已完成":
+            seconds = beam_seconds_of(entry.get("total_proton_num"))
+            total_seconds += seconds
+            entry["total_proton_num"] = seconds
+            entry["beam_seconds"] = seconds
+            entry["beam_hours"] = beam_hours_of(seconds)
+            remember_beam_time(
+                "批量导入", entry.get("label"), entry.get("start_utc"), entry.get("end_utc"), seconds
+            )
+        items.append(entry)
+    return {
+        "ok": True,
+        "items": items,
+        "total_sum": total_seconds,
+        "total_seconds": total_seconds,
+        "total_hours": beam_hours_of(total_seconds),
+    }
+
+
+@app.get("/api/beam-time/history")
+def api_beam_time_history(limit: int = Query(default=200, ge=1, le=5000)):
+    return {"ok": True, "items": STATE.db.list_beam_time_history(limit=limit)}
+
+
+@app.get("/api/beam-time/history/export")
+def api_beam_time_history_export(limit: int = Query(default=5000, ge=1, le=5000)):
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    rows = STATE.db.list_beam_time_history(limit=limit)
+    path = os.path.join(
+        EXPORT_DIR, "anis_beam_time_history_%s.csv" % datetime.now().strftime("%Y%m%d_%H%M%S")
+    )
+    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "序号",
+                "查阅时间",
+                "核算方式",
+                "课题/用户备注",
+                "开始时间(UTC)",
+                "结束时间(UTC)",
+                "有效束流时间(s)",
+                "折算小时(h)",
+            ]
+        )
+        for row in rows:
+            writer.writerow(
+                [
+                    row.get("id"),
+                    row.get("created_at"),
+                    row.get("mode"),
+                    row.get("label") or "--",
+                    row.get("start_utc"),
+                    row.get("end_utc"),
+                    int(row.get("beam_seconds") or 0),
+                    "%.2f" % float(row.get("beam_hours") or 0.0),
+                ]
+            )
+    return FileResponse(
+        path,
+        media_type="text/csv; charset=utf-8",
+        filename=os.path.basename(path),
+    )
 
 
 @app.get("/api/export/csv")

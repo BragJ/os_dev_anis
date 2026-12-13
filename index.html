@@ -666,9 +666,8 @@
                   <tr>
                     <th class="py-2.5 px-3">序号</th>
                     <th class="py-2.5 px-3">用户 / 课题 / 备注</th>
-                    <th class="py-2.5 px-3">原始开始时间</th>
-                    <th class="py-2.5 px-3">原始结束时间</th>
-                    <th class="py-2.5 px-3 text-sky-300">查询 UTC 区间</th>
+                    <th class="py-2.5 px-3 text-sky-300">开始时间</th>
+                    <th class="py-2.5 px-3 text-sky-300">结束时间</th>
                     <th class="py-2.5 px-3 text-right text-emerald-400">有效束流时间 (s)</th>
                     <th class="py-2.5 px-3 text-right text-sky-300">折算小时 (h)</th>
                     <th class="py-2.5 px-3">核算状态</th>
@@ -676,7 +675,7 @@
                 </thead>
                 <tbody id="btBatchTableBody" class="divide-y divide-slate-800/70 font-mono">
                   <tr>
-                    <td colspan="8" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据，请选择 CSV 或 Excel 文件</td>
+                    <td colspan="7" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据，请选择 CSV 或 Excel 文件</td>
                   </tr>
                 </tbody>
               </table>
@@ -714,14 +713,15 @@
                   <th class="py-2.5 px-3 whitespace-nowrap">查阅时间</th>
                   <th class="py-2.5 px-3 whitespace-nowrap">核算方式</th>
                   <th class="py-2.5 px-3">课题 / 用户备注</th>
-                  <th class="py-2.5 px-3 whitespace-nowrap">起止 UTC 时间窗口</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">开始时间</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">结束时间</th>
                   <th class="py-2.5 px-3 text-right whitespace-nowrap text-emerald-400">有效束流时间 (s)</th>
                   <th class="py-2.5 px-3 text-right whitespace-nowrap text-sky-300">折算小时 (h)</th>
                 </tr>
               </thead>
               <tbody id="btHistoryTableBody" class="divide-y divide-slate-800/70 font-mono">
                 <tr>
-                  <td colspan="7" class="py-6 px-3 text-center text-slate-400 font-sans">正在加载查阅历史…</td>
+                  <td colspan="8" class="py-6 px-3 text-center text-slate-400 font-sans">正在加载查阅历史…</td>
                 </tr>
               </tbody>
             </table>
@@ -1213,6 +1213,15 @@
     function normalizeDateTimeToUtc(rawStr, tz) {
       const s = String(rawStr || '').trim().replace(/\//g, '-');
       if (!s) return null;
+      // Excel 1900 日期序列号（如 46368 / 46368.1875），SheetJS 以纯数字单元格返回
+      if (/^\d+(?:\.\d+)?$/.test(s)) {
+        const serial = Number(s);
+        if (Number.isFinite(serial) && serial >= 20000 && serial <= 100000) {
+          const totalSeconds = Math.round((serial - 25569) * 86400);
+          const shiftMs = tz === 'CST' ? 8 * 3600 * 1000 : 0;
+          return formatUtcDate(new Date(totalSeconds * 1000 - shiftMs));
+        }
+      }
       if (/^\d{10}(\.\d+)?$/.test(s)) {
         const d = new Date(Number(s) * 1000);
         return formatUtcDate(d);
@@ -1330,11 +1339,30 @@
             const startKey = keys.find(k => /start|开始|起始/i.test(k)) || keys[0];
             const endKey = keys.find(k => /end|结束|终止/i.test(k)) || keys[1];
             const labelKey = keys.find(k => /label|user|proposal|sample|课题|用户|样品|备注|名称/i.test(k)) || keys[2];
+            const toRawText = (v) => {
+              if (v instanceof Date && !Number.isNaN(v.getTime())) {
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())} ${pad(v.getHours())}:${pad(v.getMinutes())}:${pad(v.getSeconds())}`;
+              }
+              return String(v === null || v === undefined ? '' : v).trim();
+            };
+            const rawStart = toRawText(row[startKey]);
+            const rawEnd = toRawText(row[endKey]);
+            const rawLabel = labelKey ? toRawText(row[labelKey]) : '';
+            const startUtc = normalizeDateTimeToUtc(rawStart, 'UTC');
+            const endUtc = normalizeDateTimeToUtc(rawEnd, 'UTC');
+            let error = '';
+            if (!startUtc || !endUtc) error = '时间格式错误';
+            else if (startUtc > endUtc) error = '结束早于开始';
             return {
               index: idx + 1,
-              label: labelKey ? String(row[labelKey] || '').trim() : `时段 #${idx + 1}`,
-              raw_start: String(row[startKey] || '').trim(),
-              raw_end: String(row[endKey] || '').trim()
+              label: rawLabel || '--',
+              raw_start: rawStart,
+              raw_end: rawEnd,
+              start_utc: startUtc,
+              end_utc: endUtc,
+              error,
+              status: error || '待核算'
             };
           });
 
@@ -1342,15 +1370,14 @@
           $('btBatchOkCount').innerText = '0';
           $('btBatchSumVal').innerText = '0';
           $('btBatchSumHours').innerText = '0.00';
-          $('btBatchStatusHint').innerText = `已识别 ${batchParsedRows.length} 个时间段，点击「开始批量核算」执行查询`;
-          renderBatchPreviewRows(batchParsedRows.map(r => ({
-            ...r,
-            start_utc: '--',
-            end_utc: '--',
-            beam_time_min: null,
-            status: '待核算'
-          })));
-          showToast(`成功解析 ${batchParsedRows.length} 行时间段`);
+          const invalidCount = batchParsedRows.filter(r => r.error).length;
+          $('btBatchStatusHint').innerText = invalidCount
+            ? `已识别 ${batchParsedRows.length} 个时间段，其中 ${invalidCount} 行时间异常，请检查红色状态行`
+            : `已识别 ${batchParsedRows.length} 个时间段，点击「开始批量核算」执行查询`;
+          renderBatchPreviewRows(batchParsedRows.map(r => ({ ...r, beam_time_min: null })));
+          showToast(invalidCount
+            ? `已解析 ${batchParsedRows.length} 行，发现 ${invalidCount} 行时间异常`
+            : `成功解析 ${batchParsedRows.length} 行时间段`);
         } catch (err) {
           showToast('文件解析失败：' + err.message);
         }
@@ -1369,14 +1396,12 @@
       btn.innerHTML = '<i class="ph ph-spinner animate-spin text-base"></i> 批量核算中…';
 
       const prepared = batchParsedRows.map((item) => {
-        const sUtc = normalizeDateTimeToUtc(item.raw_start, tz);
-        const eUtc = normalizeDateTimeToUtc(item.raw_end, tz);
-        let error = '';
-        if (!sUtc || !eUtc) error = '时间格式错误';
-        else if (sUtc > eUtc) error = '结束早于开始';
+        const sUtc = item.start_utc;
+        const eUtc = item.end_utc;
+        const error = item.error || (!sUtc || !eUtc ? '时间格式错误' : (sUtc > eUtc ? '结束早于开始' : ''));
         return {
           index: item.index,
-          label: item.label || `时段 #${item.index}`,
+          label: String(item.label || '').trim() || '--',
           raw_start: item.raw_start,
           raw_end: item.raw_end,
           start_utc: sUtc,
@@ -1460,21 +1485,22 @@
     function renderBatchPreviewRows(rows) {
       const tbody = $('btBatchTableBody');
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="py-6 px-3 text-center text-slate-400 font-sans">暂无批量导入数据</td></tr>';
         return;
       }
       tbody.innerHTML = rows.map((r) => {
         const isOk = r.beam_time_min !== null && !Number.isNaN(r.beam_time_min);
         const secStr = isOk ? String(Math.round(Number(r.beam_time_min))) : '--';
         const hrStr = isOk ? (Number(r.beam_time_min) / 3600).toFixed(2) : '--';
-        const utcRange = (r.start_utc && r.end_utc && r.start_utc !== '--') ? `${r.start_utc} ~ ${r.end_utc}` : '--';
+        const startStr = (r.start_utc && r.start_utc !== '--') ? r.start_utc : '--';
+        const endStr = (r.end_utc && r.end_utc !== '--') ? r.end_utc : '--';
+        const labelStr = String(r.label || '').trim() || '--';
         return `
           <tr class="hover:bg-slate-800/40 text-slate-200">
             <td class="py-2 px-3 text-slate-400">${r.index}</td>
-            <td class="py-2 px-3 font-sans text-amber-300 font-medium">${escapeHtml(r.label || '--')}</td>
-            <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(r.raw_start || '--')}</td>
-            <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(r.raw_end || '--')}</td>
-            <td class="py-2 px-3 text-sky-300 whitespace-nowrap">${escapeHtml(utcRange)}</td>
+            <td class="py-2 px-3 font-sans text-amber-300 font-medium">${escapeHtml(labelStr)}</td>
+            <td class="py-2 px-3 text-sky-300 whitespace-nowrap">${escapeHtml(startStr)}</td>
+            <td class="py-2 px-3 text-sky-300 whitespace-nowrap">${escapeHtml(endStr)}</td>
             <td class="py-2 px-3 text-right font-bold text-emerald-400">${secStr}</td>
             <td class="py-2 px-3 text-right text-sky-300">${hrStr}</td>
             <td class="py-2 px-3 font-sans">
@@ -1490,7 +1516,7 @@
 
     function exportBatchResultCsv() {
       if (!batchResultRows.length) return;
-      const header = ['序号', '用户/课题/备注', '原始开始时间', '原始结束时间', 'UTC开始时间', 'UTC结束时间', '有效束流时间(s)', '折算小时(h)', '状态'];
+      const header = ['序号', '用户/课题/备注', '开始时间', '结束时间', '有效束流时间(s)', '折算小时(h)', '状态'];
       const lines = [header.join(',')];
       let sumSec = 0;
       batchResultRows.forEach((r) => {
@@ -1498,9 +1524,7 @@
         if (isOk) sumSec += Math.round(Number(r.beam_time_min));
         lines.push([
           r.index,
-          `"${String(r.label || '').replace(/"/g, '""')}"`,
-          `"${r.raw_start || ''}"`,
-          `"${r.raw_end || ''}"`,
+          `"${(String(r.label || '').trim() || '--').replace(/"/g, '""')}"`,
           `"${r.start_utc || ''}"`,
           `"${r.end_utc || ''}"`,
           isOk ? Math.round(Number(r.beam_time_min)) : '',
@@ -1508,7 +1532,7 @@
           `"${r.status || ''}"`
         ].join(','));
       });
-      lines.push(['总计', '', '', '', '', '', sumSec, (sumSec / 3600).toFixed(2), ''].join(','));
+      lines.push(['总计', '', '', '', sumSec, (sumSec / 3600).toFixed(2), ''].join(','));
 
       const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -1532,7 +1556,7 @@
         const data = await resp.json();
         renderBeamTimeHistoryRows(data.items || []);
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="7" class="py-6 px-3 text-center text-rose-300 font-sans">历史记录加载失败：${escapeHtml(err.message)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="py-6 px-3 text-center text-rose-300 font-sans">历史记录加载失败：${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -1540,7 +1564,7 @@
       const tbody = $('btHistoryTableBody');
       if (!tbody) return;
       if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="py-6 px-3 text-center text-slate-400 font-sans">暂无查阅历史，完成一次核算后自动入库</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="py-6 px-3 text-center text-slate-400 font-sans">暂无查阅历史，完成一次核算后自动入库</td></tr>';
         return;
       }
       tbody.innerHTML = items.map((r) => {
@@ -1549,7 +1573,8 @@
         const modeClass = r.mode === '批量导入'
           ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
           : 'bg-sky-500/15 text-sky-300 border border-sky-500/30';
-        const utcRange = `${r.start_utc || '--'} ~ ${r.end_utc || '--'}`;
+        const startStr = r.start_utc || '--';
+        const endStr = r.end_utc || '--';
         return `
           <tr class="hover:bg-slate-800/40 text-slate-200">
             <td class="py-2 px-3 text-slate-400">#${r.id ?? '--'}</td>
@@ -1558,7 +1583,8 @@
               <span class="px-2 py-0.5 rounded text-[11px] ${modeClass}">${escapeHtml(r.mode || '--')}</span>
             </td>
             <td class="py-2 px-3 font-sans text-amber-300">${escapeHtml(r.label || '--')}</td>
-            <td class="py-2 px-3 whitespace-nowrap text-sky-300">${escapeHtml(utcRange)}</td>
+            <td class="py-2 px-3 whitespace-nowrap text-sky-300">${escapeHtml(startStr)}</td>
+            <td class="py-2 px-3 whitespace-nowrap text-sky-300">${escapeHtml(endStr)}</td>
             <td class="py-2 px-3 text-right font-bold text-emerald-400">${secs}</td>
             <td class="py-2 px-3 text-right text-sky-300">${hours}</td>
           </tr>

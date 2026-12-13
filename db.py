@@ -12,6 +12,7 @@ import re
 import sqlite3
 import threading
 import time
+from datetime import datetime
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(PROJECT_DIR, "data", "anis.db")
@@ -87,7 +88,40 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL,
     updated_ms INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS beam_time_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '--',
+    start_utc TEXT NOT NULL,
+    end_utc TEXT NOT NULL,
+    beam_seconds INTEGER NOT NULL,
+    beam_hours REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_beam_time_history_created ON beam_time_history(id);
 """
+
+BEAM_TIME_HISTORY_SCHEMA_VERSION = "2"
+BEAM_TIME_HISTORY_SCHEMA_KEY = "beam_time_history_schema_version"
+
+
+def _ensure_beam_time_history_schema(conn: sqlite3.Connection) -> None:
+    """一次性升级历史台账为双时间列结构；升级后仅增量持久化真实记录。"""
+    conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_ms INTEGER NOT NULL)")
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key=?", (BEAM_TIME_HISTORY_SCHEMA_KEY,)
+    ).fetchone()
+    if row is not None and str(row["value"]) == BEAM_TIME_HISTORY_SCHEMA_VERSION:
+        return
+    conn.execute("DROP TABLE IF EXISTS beam_time_history")
+    conn.executescript(_SCHEMA)
+    conn.execute(
+        "INSERT OR REPLACE INTO settings(key, value, updated_ms) VALUES (?, ?, ?)",
+        (BEAM_TIME_HISTORY_SCHEMA_KEY, BEAM_TIME_HISTORY_SCHEMA_VERSION, now_ms()),
+    )
+    conn.commit()
 
 
 def now_ms() -> int:
@@ -170,6 +204,7 @@ class AnisDB:
         with self._lock:
             conn = self._connect()
             try:
+                _ensure_beam_time_history_schema(conn)
                 conn.executescript(_SCHEMA)
                 columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
                 for name, ddl in (
@@ -463,6 +498,54 @@ class AnisDB:
             try:
                 rows = conn.execute(
                     "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (int(limit),)
+                ).fetchall()
+                return [dict(row) for row in rows]
+            finally:
+                conn.close()
+
+    # --- 有效束流时间查阅历史（永久留存，不提供删除） ------------------
+    def add_beam_time_history(
+        self,
+        mode: str,
+        label: str | None,
+        start_utc: str,
+        end_utc: str,
+        beam_seconds: int,
+        beam_hours: float,
+        created_at: str | None = None,
+    ) -> int:
+        stamp = created_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "INSERT INTO beam_time_history(created_at, mode, label, start_utc, "
+                    "end_utc, beam_seconds, beam_hours) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        stamp,
+                        mode,
+                        (label or "").strip() or "--",
+                        start_utc,
+                        end_utc,
+                        int(beam_seconds),
+                        round(float(beam_hours), 2),
+                    ),
+                )
+                conn.commit()
+                return int(cur.lastrowid)
+            finally:
+                conn.close()
+
+    def list_beam_time_history(self, limit: int = 500) -> list[dict]:
+        capped = max(1, min(int(limit), 5000))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT id, created_at, mode, COALESCE(NULLIF(TRIM(label), ''), '--') AS label, "
+                    "start_utc, end_utc, beam_seconds, beam_hours "
+                    "FROM beam_time_history ORDER BY id DESC LIMIT ?",
+                    (capped,),
                 ).fetchall()
                 return [dict(row) for row in rows]
             finally:
