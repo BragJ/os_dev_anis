@@ -4,16 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CSNS-ANIS (BL11) · By-Shutter 自动实验记录与联锁监控台账</title>
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Phosphor Icons -->
-  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  <!-- Tailwind CSS（本地离线） -->
+  <script src="/static/vendor/tailwindcss.js"></script>
+  <!-- Phosphor Icons（本地离线，字体与 CSS 同目录） -->
+  <link rel="stylesheet" href="/static/vendor/phosphor-icons.css">
   <!-- SheetJS (支持浏览器端直接读取 Excel .xlsx/.xls 批量文件并导出) -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="/static/vendor/xlsx.full.min.js"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
     * { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
-    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .font-mono { font-family: 'JetBrains Mono', "Cascadia Mono", Consolas, "Liberation Mono", monospace; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #090d16; }
     ::-webkit-scrollbar-thumb { background: #24344d; border-radius: 3px; }
@@ -77,8 +76,18 @@
         <div id="liveClock" class="font-semibold text-sky-400 text-base">--:--:--</div>
         <div id="liveDate" class="text-slate-400 text-xs">YYYY-MM-DD</div>
       </div>
+
+      <!-- 当前登录身份 / 登录注册入口 -->
+      <div id="authCapsule" class="flex items-center gap-2 pl-3 border-l border-slate-800">
+        <span class="px-2 py-1 rounded text-xs font-mono bg-slate-900 text-slate-300 border border-slate-700">当前：只读访客 (Viewer)</span>
+        <button type="button" onclick="openAuthModal('login')" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-all">登录 / 注册</button>
+      </div>
     </div>
   </header>
+
+  <div id="readonlyNotice" class="hidden bg-amber-500/10 border-b border-amber-500/30 text-amber-200 px-6 py-2 text-xs font-medium">
+    当前处于只读观察模式（仅可监控、查询束流时间与导出报表，核签与配置已锁定）
+  </div>
 
   <!-- ================= 置顶：当前 Run 工况横幅 ================= -->
   <div id="stateBanner" class="bg-slate-900/90 border-b border-slate-800 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-all">
@@ -118,6 +127,14 @@
             <span>计算有效束流时间</span>
           </span>
           <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">核算</span>
+        </button>
+
+        <button type="button" id="nav-admin" onclick="switchMainTab('admin')" class="hidden w-full items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
+          <span class="flex items-center gap-2">
+            <i class="ph ph-shield-check text-base text-amber-400"></i>
+            <span>用户权限审批</span>
+          </span>
+          <span id="navBadgePendingUsers" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30">0 待批</span>
         </button>
       </nav>
 
@@ -236,14 +253,22 @@
               </div>
             </div>
 
-            <div class="flex items-center gap-4 font-mono">
-              <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-3.5 py-2">
-                <div class="text-xs text-slate-400">Run time</div>
-                <div id="txtSoftRuntime" class="text-base font-bold text-sky-400 mt-0.5">--</div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+              <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                <div class="text-[11px] text-slate-400 whitespace-nowrap">Run time / s</div>
+                <div id="txtSoftRuntime" class="text-sm font-bold text-sky-400 mt-0.5">--</div>
               </div>
-              <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-3.5 py-2">
-                <div class="text-xs text-slate-400">Beam time</div>
-                <div id="txtSoftBeamtime" class="text-base font-bold text-emerald-400 mt-0.5">--</div>
+              <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                <div class="text-[11px] text-slate-400 whitespace-nowrap">Run time / min</div>
+                <div id="txtSoftRuntimeMin" class="text-sm font-bold text-sky-300 mt-0.5">--</div>
+              </div>
+              <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                <div class="text-[11px] text-slate-400 whitespace-nowrap">Beam time / s</div>
+                <div id="txtSoftBeamtime" class="text-sm font-bold text-emerald-400 mt-0.5">--</div>
+              </div>
+              <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                <div class="text-[11px] text-slate-400 whitespace-nowrap">Beam time / min</div>
+                <div id="txtSoftBeamtimeMin" class="text-sm font-bold text-emerald-300 mt-0.5">--</div>
               </div>
             </div>
           </div>
@@ -384,7 +409,7 @@
         </div>
 
         <!-- 值班人员双角色多选 + 新增人员（仅存本地 SQLite 与浏览器缓存，绝不写 PV） -->
-        <div class="pt-3 border-t border-slate-800 space-y-3">
+        <div id="staffConfigPanel" class="pt-3 border-t border-slate-800 space-y-3">
           <!-- 1. 实验负责人 -->
           <div class="bg-slate-950/80 border border-slate-800 rounded-lg p-3.5">
             <div class="flex items-center justify-between gap-2 mb-2.5">
@@ -393,8 +418,8 @@
                 <span>实验负责人 <span class="text-xs text-slate-400 font-normal">(可多选)</span></span>
               </span>
               <div class="flex items-center gap-1.5">
-                <input type="text" id="newLeaderInput" onkeydown="if(event.key==='Enter') addStaff('leader')" placeholder="新增姓名…" class="w-28 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
-                <button type="button" onclick="addStaff('leader')" class="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-medium transition-all">+ 添加</button>
+                <input type="text" id="newLeaderInput" onkeydown="if(event.key==='Enter') addStaff('leader')" placeholder="新增姓名…" class="staff-edit-control w-28 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
+                <button type="button" id="addLeaderBtn" onclick="addStaff('leader')" class="staff-edit-control px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-medium transition-all">+ 添加</button>
               </div>
             </div>
             <div id="leaderTagGroup" class="flex flex-wrap gap-2">
@@ -410,8 +435,8 @@
                 <span>实验参与人 <span class="text-xs text-slate-400 font-normal">(可多选)</span></span>
               </span>
               <div class="flex items-center gap-1.5">
-                <input type="text" id="newParticipantInput" onkeydown="if(event.key==='Enter') addStaff('participant')" placeholder="新增姓名…" class="w-28 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-emerald-500 focus:outline-none">
-                <button type="button" onclick="addStaff('participant')" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-medium transition-all">+ 添加</button>
+                <input type="text" id="newParticipantInput" onkeydown="if(event.key==='Enter') addStaff('participant')" placeholder="新增姓名…" class="staff-edit-control w-28 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-emerald-500 focus:outline-none">
+                <button type="button" id="addParticipantBtn" onclick="addStaff('participant')" class="staff-edit-control px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-medium transition-all">+ 添加</button>
               </div>
             </div>
             <div id="participantTagGroup" class="flex flex-wrap gap-2">
@@ -450,7 +475,7 @@
           <button onclick="exportAnisCsv()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium flex items-center gap-1.5 transition-all">
             <i class="ph ph-file-csv text-base"></i> 导出实验台账 (Excel/CSV)
           </button>
-          <a href="/api/export/log" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-700/40 font-medium flex items-center gap-1.5 transition-all">
+          <a href="javascript:void(0)" onclick="exportAuditLog()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-700/40 font-medium flex items-center gap-1.5 transition-all">
             <i class="ph ph-file-text text-base"></i> 导出审计 .log
           </a>
         </div>
@@ -524,10 +549,10 @@
             <option value="CONFIG">工况/参数变更 (Config)</option>
             <option value="INTERLOCK">安全联锁拦截 (Interlock)</option>
           </select>
-          <a href="/api/export/log" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-700/40 font-medium flex items-center gap-1.5 transition-all">
+          <a href="javascript:void(0)" onclick="exportAuditLog()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-700/40 font-medium flex items-center gap-1.5 transition-all">
             <i class="ph ph-file-text text-base"></i> 导出 .log 审计文本
           </a>
-          <button onclick="clearAuditLogs()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-rose-300 border border-slate-800 text-xs transition-all">
+          <button id="clearLogsBtn" onclick="clearAuditLogs()" class="hidden px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-rose-300 border border-slate-800 text-xs transition-all">
             清空日志
           </button>
         </div>
@@ -699,7 +724,7 @@
               <button type="button" onclick="loadBeamTimeHistory()" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all">
                 <i class="ph ph-arrows-clockwise text-base"></i> 刷新列表
               </button>
-              <a href="/api/beam-time/history/export" class="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-all">
+              <a href="javascript:void(0)" onclick="exportBeamTimeHistory()" class="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-all">
                 <i class="ph ph-file-csv text-base"></i> 导出历史 CSV
               </a>
             </div>
@@ -729,7 +754,139 @@
         </div>
       </section>
 
+      <!-- ==================== 视图 3：管理员用户与权限审批 ==================== -->
+      <section id="view-admin" class="hidden space-y-4 w-full">
+        <div class="bg-[#0e1626] border border-amber-700/40 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-300">
+                <i class="ph ph-shield-check text-xl"></i>
+              </div>
+              <div>
+                <h2 class="font-bold text-base text-white">用户与权限审批</h2>
+                <p class="text-xs text-slate-400">查看注册用户、审批值班员提权、设置角色或禁用账号</p>
+              </div>
+            </div>
+            <button type="button" onclick="loadAdminUsers()" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all">
+              <i class="ph ph-arrows-clockwise text-base"></i> 刷新用户列表
+            </button>
+          </div>
+          <div class="overflow-x-auto max-h-[30rem] border border-slate-800 rounded-lg">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead class="sticky top-0 bg-slate-900 text-slate-200 font-mono border-b border-slate-800">
+                <tr>
+                  <th class="py-2.5 px-3 whitespace-nowrap">用户</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">单位 / 组别</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">角色</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">状态</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">最近登录</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap text-right">审批与角色操作</th>
+                </tr>
+              </thead>
+              <tbody id="adminUserTableBody" class="divide-y divide-slate-800/70 font-mono">
+                <tr><td colspan="6" class="py-6 px-3 text-center text-slate-400 font-sans">正在加载用户列表…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
     </main>
+  </div>
+
+  <!-- ================= 登录 / 注册模态弹窗 ================= -->
+  <div id="authModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md bg-[#0e1626] border border-slate-700 rounded-2xl shadow-2xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 class="font-bold text-lg text-white">ANIS 账号</h2>
+          <p class="text-xs text-slate-400 mt-0.5">注册后默认只读，值班员权限需管理员审批</p>
+        </div>
+        <button type="button" onclick="closeAuthModal()" class="w-8 h-8 rounded-lg bg-slate-900 text-slate-400 hover:text-white border border-slate-700 flex items-center justify-center">×</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-950 border border-slate-800">
+        <button type="button" id="authTabLogin" onclick="switchAuthMode('login')" class="px-3 py-2 rounded-md text-xs font-semibold transition-all">登录</button>
+        <button type="button" id="authTabRegister" onclick="switchAuthMode('register')" class="px-3 py-2 rounded-md text-xs font-semibold transition-all">注册</button>
+      </div>
+
+      <form id="loginForm" class="space-y-3" onsubmit="handleLogin(event)">
+        <label class="block text-xs text-slate-300">账号 / 工号
+          <input id="loginUsername" autocomplete="username" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <label class="block text-xs text-slate-300">密码
+          <input id="loginPassword" type="password" autocomplete="current-password" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <p id="loginHint" class="hidden text-xs text-rose-300"></p>
+        <button type="submit" class="w-full px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition-all">登录</button>
+      </form>
+
+      <form id="registerForm" class="hidden space-y-3" onsubmit="handleRegister(event)">
+        <label class="block text-xs text-slate-300">登录账号 / 工号
+          <input id="registerUsername" autocomplete="username" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <label class="block text-xs text-slate-300">真实姓名
+          <input id="registerRealName" autocomplete="name" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <label class="block text-xs text-slate-300">单位 / 组别
+          <input id="registerDept" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none">
+        </label>
+        <label class="block text-xs text-slate-300">密码（至少 8 位）
+          <input id="registerPassword" type="password" autocomplete="new-password" minlength="8" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <label class="flex items-start gap-2 text-xs text-slate-300 leading-relaxed">
+          <input id="registerRequestOperator" type="checkbox" class="mt-0.5 accent-sky-500">
+          <span>同时申请开通值班员 (Operator) 核签权限（需管理员审批，注册后立即可只读查阅）</span>
+        </label>
+        <p id="registerHint" class="hidden text-xs text-rose-300"></p>
+        <button type="submit" class="w-full px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-all">提交注册</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 修改个人密码弹窗 ================= -->
+  <div id="changePasswordModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-sm bg-[#0e1626] border border-slate-700 rounded-2xl shadow-2xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 class="font-bold text-lg text-white">修改个人密码</h2>
+          <p class="text-xs text-slate-400 mt-0.5">新密码至少 6 位</p>
+        </div>
+        <button type="button" onclick="closeChangePasswordModal()" class="w-8 h-8 rounded-lg bg-slate-900 text-slate-400 hover:text-white border border-slate-700 flex items-center justify-center">×</button>
+      </div>
+      <form class="space-y-3" onsubmit="handleChangePassword(event)">
+        <label class="block text-xs text-slate-300">原密码
+          <input id="changeOldPassword" type="password" autocomplete="current-password" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <label class="block text-xs text-slate-300">新密码
+          <input id="changeNewPassword" type="password" autocomplete="new-password" minlength="6" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <label class="block text-xs text-slate-300">确认新密码
+          <input id="changeConfirmPassword" type="password" autocomplete="new-password" minlength="6" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none" required>
+        </label>
+        <p id="changePasswordHint" class="hidden text-xs text-rose-300"></p>
+        <button type="submit" class="w-full px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition-all">确认修改</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 管理员重置他人密码弹窗 ================= -->
+  <div id="resetPasswordModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-sm bg-[#0e1626] border border-slate-700 rounded-2xl shadow-2xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 class="font-bold text-lg text-white">重置用户密码</h2>
+          <p id="resetPasswordTarget" class="text-xs text-slate-400 mt-0.5">目标用户：--</p>
+        </div>
+        <button type="button" onclick="closeResetPasswordModal()" class="w-8 h-8 rounded-lg bg-slate-900 text-slate-400 hover:text-white border border-slate-700 flex items-center justify-center">×</button>
+      </div>
+      <form class="space-y-3" onsubmit="handleAdminResetPassword(event)">
+        <label class="block text-xs text-slate-300">新密码（至少 6 位）
+          <input id="resetNewPassword" type="password" autocomplete="new-password" minlength="6" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-amber-500 focus:outline-none" required>
+        </label>
+        <p id="resetPasswordHint" class="hidden text-xs text-rose-300"></p>
+        <button type="submit" class="w-full px-4 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold transition-all">确认重置密码</button>
+      </form>
+    </div>
   </div>
 
   <!-- Toast 通知 -->
@@ -761,9 +918,75 @@
     let batchParsedRows = [];
     let batchResultRows = [];
 
+    // 认证状态：只把 JWT 与用户资料存 localStorage，不保存密码。
+    const AUTH_TOKEN_KEY = 'anis_auth_token';
+    const AUTH_USER_KEY = 'anis_auth_user';
+    let authUser = null;
+    let authToken = null;
+    let authMode = 'login';
+    let adminUsers = [];
+
+    const ROLE_LABELS = {
+      admin: '管理员 Admin',
+      operator: '值班员 Operator',
+      viewer: '只读用户 Viewer'
+    };
+
+    function readStoredAuth() {
+      try {
+        authToken = localStorage.getItem(AUTH_TOKEN_KEY) || null;
+        authUser = JSON.parse(localStorage.getItem(AUTH_USER_KEY) || 'null');
+      } catch (e) {
+        authToken = null;
+        authUser = null;
+      }
+    }
+
+    function saveAuth(token, user) {
+      authToken = token || null;
+      authUser = user || null;
+      try {
+        if (authToken) localStorage.setItem(AUTH_TOKEN_KEY, authToken);
+        else localStorage.removeItem(AUTH_TOKEN_KEY);
+        if (authUser) localStorage.setItem(AUTH_USER_KEY, JSON.stringify(authUser));
+        else localStorage.removeItem(AUTH_USER_KEY);
+      } catch (e) {}
+    }
+
+    function authHeaders(extra) {
+      const headers = Object.assign({}, extra || {});
+      if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+      return headers;
+    }
+
+    async function authFetch(url, options) {
+      const opts = Object.assign({}, options || {});
+      opts.headers = authHeaders(opts.headers || {});
+      const resp = await fetch(url, opts);
+      if (resp.status === 401 || resp.status === 403) {
+        let detail = '';
+        try {
+          const body = await resp.clone().json();
+          detail = body.detail || body.error || '';
+        } catch (e) {}
+        if (resp.status === 401) {
+          saveAuth(null, null);
+          applyRolePermissions();
+          showToast('登录状态已失效，请重新登录');
+          openAuthModal('login');
+        } else {
+          showToast('权限不足：' + (detail || '当前账号没有执行该操作的权限'));
+        }
+      }
+      return resp;
+    }
+
     const $ = (id) => document.getElementById(id);
 
     window.onload = function () {
+      readStoredAuth();
+      renderAuthState();
+      applyRolePermissions();
       initClock();
       initBeamTimeInputs();
       loadBeamTimeHistory();
@@ -771,33 +994,299 @@
       renderRunTable();
       pollState();
       setInterval(pollState, POLL_MS);
+      refreshCurrentUser();
     };
 
     // ================= 左侧一级 Tab 切换 =================
     function switchMainTab(tab) {
+      if (tab === 'admin' && (!authUser || authUser.role !== 'admin')) {
+        showToast('仅管理员可访问用户权限审批');
+        return;
+      }
       activeMainTab = tab;
       const viewMonitor = $('view-monitor');
       const viewBeamtime = $('view-beamtime');
+      const viewAdmin = $('view-admin');
       const navMonitor = $('nav-monitor');
       const navBeamtime = $('nav-beamtime');
+      const navAdmin = $('nav-admin');
       if (!viewMonitor || !viewBeamtime || !navMonitor || !navBeamtime) return;
 
       const navMonitorActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm shadow-sky-500/10";
       const navBeamtimeActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 shadow-sm shadow-emerald-500/10";
+      const navAdminActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-amber-500/20 text-amber-200 border border-amber-500/40 shadow-sm shadow-amber-500/10";
       const navIdle = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent";
+
+      viewMonitor.classList.add('hidden');
+      viewBeamtime.classList.add('hidden');
+      if (viewAdmin) viewAdmin.classList.add('hidden');
+      navMonitor.className = navIdle;
+      navBeamtime.className = navIdle;
+      if (navAdmin) navAdmin.className = navIdle;
 
       if (tab === 'monitor') {
         viewMonitor.classList.remove('hidden');
-        viewBeamtime.classList.add('hidden');
         navMonitor.className = navMonitorActive;
-        navBeamtime.className = navIdle;
-      } else {
-        viewMonitor.classList.add('hidden');
+      } else if (tab === 'beamtime') {
         viewBeamtime.classList.remove('hidden');
         navBeamtime.className = navBeamtimeActive;
-        navMonitor.className = navIdle;
         loadBeamTimeHistory();
+      } else if (tab === 'admin' && viewAdmin) {
+        viewAdmin.classList.remove('hidden');
+        if (navAdmin) navAdmin.className = navAdminActive;
+        loadAdminUsers();
       }
+    }
+
+    function roleLabel(role) {
+      return ROLE_LABELS[role] || '只读用户 Viewer';
+    }
+
+    function isPrivileged() {
+      return !!authUser && (authUser.role === 'operator' || authUser.role === 'admin');
+    }
+
+    function isAdmin() {
+      return !!authUser && authUser.role === 'admin';
+    }
+
+    function renderAuthState() {
+      const capsule = $('authCapsule');
+      if (!capsule) return;
+      if (!authUser) {
+        capsule.innerHTML = `
+          <span class="px-2 py-1 rounded text-xs font-mono bg-slate-900 text-slate-300 border border-slate-700">当前：只读访客 (Viewer)</span>
+          <button type="button" onclick="openAuthModal('login')" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-all">登录 / 注册</button>
+        `;
+        return;
+      }
+      const roleClass = authUser.role === 'admin'
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+        : (authUser.role === 'operator'
+          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+          : 'bg-sky-500/15 text-sky-300 border-sky-500/30');
+      capsule.innerHTML = `
+        <span class="text-xs text-slate-300 font-semibold">${escapeHtml(authUser.real_name || authUser.username || '--')}</span>
+        <span class="px-2 py-0.5 rounded text-[11px] font-semibold border ${roleClass}">${escapeHtml(roleLabel(authUser.role))}</span>
+        <button type="button" onclick="openChangePasswordModal()" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 text-xs transition-all">修改密码</button>
+        <button type="button" onclick="handleLogout()" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs transition-all">退出登录</button>
+      `;
+    }
+
+    function applyRolePermissions() {
+      const readonly = !isPrivileged();
+      const notice = $('readonlyNotice');
+      if (notice) notice.classList.toggle('hidden', !readonly);
+
+      document.querySelectorAll('.staff-edit-control').forEach((el) => {
+        el.disabled = readonly;
+        el.classList.toggle('opacity-40', readonly);
+        el.classList.toggle('cursor-not-allowed', readonly);
+      });
+      const staffPanel = $('staffConfigPanel');
+      if (staffPanel) staffPanel.title = readonly ? '需要值班员或管理员权限才能修改人员配置' : '';
+
+      const clearBtn = $('clearLogsBtn');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !isAdmin());
+
+      const navAdmin = $('nav-admin');
+      if (navAdmin) {
+        navAdmin.classList.toggle('hidden', !isAdmin());
+        navAdmin.classList.toggle('flex', isAdmin());
+      }
+      if (!isAdmin() && activeMainTab === 'admin') switchMainTab('monitor');
+
+      const pending = Array.isArray(adminUsers)
+        ? adminUsers.filter((u) => Number(u.upgrade_requested || 0) === 1).length
+        : 0;
+      const badge = $('navBadgePendingUsers');
+      if (badge) badge.innerText = pending + ' 待批';
+      if (isAdmin()) loadAdminUsers().catch(() => {});
+    }
+
+    function openAuthModal(mode) {
+      switchAuthMode(mode || 'login');
+      const modal = $('authModal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function closeAuthModal() {
+      const modal = $('authModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    function switchAuthMode(mode) {
+      authMode = mode === 'register' ? 'register' : 'login';
+      const loginForm = $('loginForm');
+      const registerForm = $('registerForm');
+      const tabLogin = $('authTabLogin');
+      const tabRegister = $('authTabRegister');
+      if (!loginForm || !registerForm) return;
+      const active = 'px-3 py-2 rounded-md text-xs font-semibold transition-all bg-sky-500/20 text-sky-200 border border-sky-500/40';
+      const idle = 'px-3 py-2 rounded-md text-xs font-semibold transition-all text-slate-400 border border-transparent hover:text-white';
+      loginForm.classList.toggle('hidden', authMode !== 'login');
+      registerForm.classList.toggle('hidden', authMode !== 'register');
+      if (tabLogin) tabLogin.className = authMode === 'login' ? active : idle;
+      if (tabRegister) tabRegister.className = authMode === 'register' ? active : idle;
+      authHint('loginHint', '');
+      authHint('registerHint', '');
+    }
+
+    function authHint(id, message) {
+      const el = $(id);
+      if (!el) return;
+      el.innerText = message || '';
+      el.classList.toggle('hidden', !message);
+    }
+
+    async function handleLogin(event) {
+      event.preventDefault();
+      authHint('loginHint', '');
+      const username = ($('loginUsername').value || '').trim();
+      const password = $('loginPassword').value || '';
+      const btn = event.submitter;
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        saveAuth(data.token, data.user);
+        renderAuthState();
+        applyRolePermissions();
+        closeAuthModal();
+        showToast('欢迎，' + (data.user.real_name || data.user.username));
+        loadRuns().catch(() => {});
+      } catch (err) {
+        authHint('loginHint', '登录失败：' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function handleRegister(event) {
+      event.preventDefault();
+      authHint('registerHint', '');
+      const payload = {
+        username: ($('registerUsername').value || '').trim(),
+        real_name: ($('registerRealName').value || '').trim(),
+        dept: ($('registerDept').value || '').trim(),
+        password: $('registerPassword').value || '',
+        request_operator: !!$('registerRequestOperator').checked
+      };
+      const btn = event.submitter;
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        const loginResp = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: payload.username, password: payload.password })
+        });
+        const loginData = await loginResp.json().catch(() => ({}));
+        if (!loginResp.ok) throw new Error(loginData.detail || '注册成功，但自动登录失败，请手动登录');
+        saveAuth(loginData.token, loginData.user);
+        renderAuthState();
+        applyRolePermissions();
+        closeAuthModal();
+        showToast(payload.request_operator ? '注册成功，已自动登录；值班员权限待管理员审批' : '注册成功，已自动登录');
+        loadRuns().catch(() => {});
+      } catch (err) {
+        authHint('registerHint', '注册失败：' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function handleLogout() {
+      saveAuth(null, null);
+      adminUsers = [];
+      renderAuthState();
+      applyRolePermissions();
+      renderStaffSelectors();
+      renderRunTable();
+      closeAuthModal();
+      showToast('已退出登录，当前为只读访客');
+    }
+
+    function openChangePasswordModal() {
+      if (!authUser) { showToast('请先登录'); openAuthModal('login'); return; }
+      const modal = $('changePasswordModal');
+      if (!modal) return;
+      $('changeOldPassword').value = '';
+      $('changeNewPassword').value = '';
+      $('changeConfirmPassword').value = '';
+      authHint('changePasswordHint', '');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeChangePasswordModal() {
+      const modal = $('changePasswordModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    async function handleChangePassword(event) {
+      event.preventDefault();
+      authHint('changePasswordHint', '');
+      const oldPassword = $('changeOldPassword').value || '';
+      const newPassword = $('changeNewPassword').value || '';
+      const confirmPassword = $('changeConfirmPassword').value || '';
+      if (newPassword.length < 6) {
+        authHint('changePasswordHint', '新密码至少需要 6 位');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        authHint('changePasswordHint', '两次输入的新密码不一致');
+        return;
+      }
+      const btn = event.submitter;
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await authFetch('/api/auth/change-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        closeChangePasswordModal();
+        showToast('个人密码已修改');
+      } catch (err) {
+        authHint('changePasswordHint', '修改失败：' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function refreshCurrentUser() {
+      if (!authToken) return;
+      try {
+        const resp = await authFetch('/api/auth/me');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        saveAuth(authToken, data.user);
+        renderAuthState();
+        applyRolePermissions();
+      } catch (e) {}
     }
 
     function loadStaffState() {
@@ -840,16 +1329,18 @@
     function renderStaffSelectors() {
       const leaderBox = $('leaderTagGroup');
       const partBox = $('participantTagGroup');
+      const readonly = !isPrivileged();
 
       leaderBox.innerHTML = staffState.leaderOptions.map((name) => {
         const active = staffState.selectedLeaders.includes(name);
         return `
           <button type="button" onclick="toggleStaff('leader', '${escapeAttr(name)}')"
+            ${readonly ? 'disabled title="需要值班员或管理员权限"' : ''}
             class="px-3 py-1.5 rounded-md text-xs font-medium border transition-all flex items-center gap-1.5 ${
               active
                 ? 'bg-sky-500/25 text-sky-200 border-sky-400 shadow-sm shadow-sky-500/20'
                 : 'bg-slate-900 text-slate-300 border-slate-700/80 hover:text-white hover:border-slate-500'
-            }">
+            } ${readonly ? 'opacity-40 cursor-not-allowed' : ''}">
             <span class="w-2 h-2 rounded-full ${active ? 'bg-sky-400' : 'bg-slate-600'}"></span>
             <span>${escapeHtml(name)}</span>
           </button>
@@ -860,11 +1351,12 @@
         const active = staffState.selectedParticipants.includes(name);
         return `
           <button type="button" onclick="toggleStaff('participant', '${escapeAttr(name)}')"
+            ${readonly ? 'disabled title="需要值班员或管理员权限"' : ''}
             class="px-3 py-1.5 rounded-md text-xs font-medium border transition-all flex items-center gap-1.5 ${
               active
                 ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400 shadow-sm shadow-emerald-500/20'
                 : 'bg-slate-900 text-slate-300 border-slate-700/80 hover:text-white hover:border-slate-500'
-            }">
+            } ${readonly ? 'opacity-40 cursor-not-allowed' : ''}">
             <span class="w-2 h-2 rounded-full ${active ? 'bg-emerald-400' : 'bg-slate-600'}"></span>
             <span>${escapeHtml(name)}</span>
           </button>
@@ -877,6 +1369,10 @@
     }
 
     function toggleStaff(role, name) {
+      if (!isPrivileged()) {
+        showToast('需要值班员或管理员权限才能修改人员配置');
+        return;
+      }
       if (role === 'leader') {
         const idx = staffState.selectedLeaders.indexOf(name);
         if (idx >= 0) staffState.selectedLeaders.splice(idx, 1);
@@ -892,6 +1388,10 @@
     }
 
     function addStaff(role) {
+      if (!isPrivileged()) {
+        showToast('需要值班员或管理员权限才能修改人员配置');
+        return;
+      }
       const input = role === 'leader' ? $('newLeaderInput') : $('newParticipantInput');
       const name = (input.value || '').trim();
       if (!name) {
@@ -1100,8 +1600,13 @@
       setText('cfgBeamsize', d.beamsize);
       setText('cfgRunStart', d.soft_runstarttime);
       setText('cfgRunEnd', d.soft_runendtime);
-      $('txtSoftRuntime').innerText = d.soft_runtime != null ? Number(d.soft_runtime).toFixed(0) + ' seconds' : '--';
-      $('txtSoftBeamtime').innerText = d.soft_beamtime != null ? Number(d.soft_beamtime).toFixed(0) + ' seconds' : '--';
+      const parseSeconds = v => (v == null || String(v).trim() === '') ? NaN : Number(v);
+      const runSeconds = parseSeconds(d.soft_runtime);
+      const beamSeconds = parseSeconds(d.soft_beamtime);
+      $('txtSoftRuntime').innerText = Number.isFinite(runSeconds) ? String(Math.round(runSeconds)) : '--';
+      $('txtSoftRuntimeMin').innerText = Number.isFinite(runSeconds) ? (runSeconds / 60).toFixed(2) : '--';
+      $('txtSoftBeamtime').innerText = Number.isFinite(beamSeconds) ? String(Math.round(beamSeconds)) : '--';
+      $('txtSoftBeamtimeMin').innerText = Number.isFinite(beamSeconds) ? (beamSeconds / 60).toFixed(2) : '--';
     }
 
     function renderGongkuang(gk, powerKw) {
@@ -1698,7 +2203,7 @@
           <td class="py-2.5 px-2.5 font-sans">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs text-slate-300 max-w-[160px] truncate" title="${escapeHtml(r.confirmed_by || '--')}">${escapeHtml(r.confirmed_by || '--')}</span>
-              <button onclick="confirmRun(${r.id})" class="px-2.5 py-0.5 rounded text-[11px] font-semibold transition-all whitespace-nowrap ${r.confirmed ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-300 hover:text-white'}">
+              <button onclick="confirmRun(${r.id})" ${(!r.confirmed && !isPrivileged()) || (r.confirmed && !isAdmin()) ? 'disabled' : ''} class="px-2.5 py-0.5 rounded text-[11px] font-semibold transition-all whitespace-nowrap ${r.confirmed ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-300 hover:text-white'} ${(!r.confirmed && !isPrivileged()) || (r.confirmed && !isAdmin()) ? 'opacity-40 cursor-not-allowed' : ''}" title="${r.confirmed ? (isAdmin() ? '管理员可修订核签' : '已核签，仅管理员可修订') : (isPrivileged() ? '点击核签' : '需要值班员或管理员权限')}">
                 ${r.confirmed ? '✓ 已核签' : '点击核签'}
               </button>
             </div>
@@ -1813,10 +2318,11 @@
     }
 
     async function clearAuditLogs() {
+      if (!isAdmin()) { showToast('仅管理员可清空审计日志'); return; }
       if (MODE !== 'live') { showToast('后端未连接，暂无审计日志可清空'); return; }
       if (!confirm('确认清空全部审计日志吗？Run 台账会保留。')) return;
       try {
-        const resp = await fetch('/api/logs/clear', { method: 'POST' });
+        const resp = await authFetch('/api/logs/clear', { method: 'POST' });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
         showToast('已清空 ' + data.removed + ' 条审计日志');
@@ -1827,9 +2333,10 @@
     }
 
     async function confirmRun(id) {
+      if (!isPrivileged()) { showToast('需要值班员或管理员权限才能核签'); return; }
       if (MODE !== 'live') { showToast('后端未连接，无法核签'); return; }
       try {
-        const resp = await fetch('/api/runs/' + id + '/confirm', {
+        const resp = await authFetch('/api/runs/' + id + '/confirm', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ confirmed: true, operator: getFormattedOperatorString() })
@@ -1846,10 +2353,11 @@
     let settingsTimer = null;
     function queueSettingsSync() {
       if (MODE !== 'live') return;
+      if (!isPrivileged()) return;
       clearTimeout(settingsTimer);
       settingsTimer = setTimeout(async () => {
         try {
-          await fetch('/api/settings', {
+          await authFetch('/api/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1877,8 +2385,202 @@
 
     function exportAnisCsv() {
       if (MODE !== 'live') { showToast('后端未连接，暂无法导出实验台账'); return; }
-      window.location.href = '/api/export/csv';
+      exportWithAuth('/api/export/csv', 'anis_runs_' + new Date().toISOString().slice(0, 10) + '.csv');
       showToast('正在导出后端 CSV（UTF-8 BOM）');
+    }
+
+    async function exportWithAuth(url, filename) {
+      try {
+        const resp = await authFetch(url);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const blob = await resp.blob();
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = filename || 'anis_export';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(link.href);
+      } catch (err) {
+        showToast('导出失败：' + err.message);
+      }
+    }
+
+    function exportAuditLog() {
+      exportWithAuth('/api/export/log', 'anis_audit_' + new Date().toISOString().slice(0, 10) + '.log');
+    }
+
+    function exportBeamTimeHistory() {
+      exportWithAuth('/api/beam-time/history/export', 'anis_beam_time_history_' + new Date().toISOString().slice(0, 10) + '.csv');
+    }
+
+    async function loadAdminUsers() {
+      if (!isAdmin()) return;
+      const tbody = $('adminUserTableBody');
+      if (!tbody) return;
+      try {
+        const resp = await authFetch('/api/admin/users');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        adminUsers = data.items || [];
+        renderAdminUsers();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-6 px-3 text-center text-rose-300 font-sans">用户列表加载失败：${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderAdminUsers() {
+      const tbody = $('adminUserTableBody');
+      if (!tbody) return;
+      const pending = adminUsers.filter((u) => Number(u.upgrade_requested || 0) === 1).length;
+      const badge = $('navBadgePendingUsers');
+      if (badge) badge.innerText = pending + ' 待批';
+      if (!adminUsers.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-6 px-3 text-center text-slate-400 font-sans">暂无注册用户</td></tr>';
+        return;
+      }
+      tbody.innerHTML = adminUsers.map((u) => {
+        const role = String(u.role || 'viewer');
+        const status = String(u.status || 'active');
+        const roleClass = role === 'admin'
+          ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+          : (role === 'operator'
+            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+            : 'bg-sky-500/15 text-sky-300 border-sky-500/30');
+        const pendingTag = Number(u.upgrade_requested || 0) === 1
+          ? '<span class="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">申请提权中</span>'
+          : '';
+        const self = authUser && Number(authUser.id) === Number(u.id);
+        const disableText = status === 'active' ? '禁用' : '启用';
+        const disableClass = status === 'active'
+          ? 'text-rose-300 border-rose-700/50 hover:bg-rose-500/10'
+          : 'text-emerald-300 border-emerald-700/50 hover:bg-emerald-500/10';
+        const disableDisabled = self && status === 'active';
+        return `
+          <tr class="hover:bg-slate-800/40 text-slate-200 ${status === 'disabled' ? 'opacity-60' : ''}">
+            <td class="py-2.5 px-3">
+              <div class="font-semibold text-white">${escapeHtml(u.real_name || '--')}${pendingTag}</div>
+              <div class="text-[11px] text-slate-400">${escapeHtml(u.username || '--')} · ID #${u.id ?? '--'}</div>
+            </td>
+            <td class="py-2.5 px-3 text-slate-300">${escapeHtml(u.dept || '--')}</td>
+            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[11px] font-semibold border ${roleClass}">${escapeHtml(roleLabel(role))}</span></td>
+            <td class="py-2.5 px-3">
+              <span class="px-2 py-0.5 rounded text-[11px] ${status === 'active' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${status === 'active' ? '启用' : '已禁用'}</span>
+            </td>
+            <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">${escapeHtml(u.last_login_at || '--')}</td>
+            <td class="py-2.5 px-3">
+              <div class="flex flex-wrap items-center justify-end gap-1.5">
+                ${Number(u.upgrade_requested || 0) === 1 ? `<button onclick="adminApproveOperator(${u.id})" class="px-2 py-1 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 text-[11px] font-semibold hover:bg-amber-500/30">批准为值班员</button>` : ''}
+                <button onclick="adminSetRole(${u.id}, 'operator')" class="px-2 py-1 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-600/40 text-[11px] hover:bg-emerald-500/25">设为值班员</button>
+                <button onclick="adminSetRole(${u.id}, 'viewer')" class="px-2 py-1 rounded bg-sky-500/15 text-sky-300 border border-sky-600/40 text-[11px] hover:bg-sky-500/25">设为只读</button>
+                <button onclick="adminSetRole(${u.id}, 'admin')" class="px-2 py-1 rounded bg-amber-500/15 text-amber-300 border border-amber-600/40 text-[11px] hover:bg-amber-500/25">设为管理员</button>
+                <button onclick="adminOpenResetPassword(${u.id})" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-600/40 text-[11px] hover:bg-indigo-500/25">重置密码</button>
+                <button onclick="adminToggleStatus(${u.id}, '${status}')" ${disableDisabled ? 'disabled title="管理员不能禁用自己"' : ''} class="px-2 py-1 rounded bg-slate-900 border text-[11px] ${disableClass} ${disableDisabled ? 'opacity-40 cursor-not-allowed' : ''}">${disableText}</button>
+                <button onclick="adminDeleteUser(${u.id})" ${self ? 'disabled title="不能删除当前登录的管理员自己"' : ''} class="px-2 py-1 rounded bg-rose-500/15 text-rose-300 border border-rose-600/40 text-[11px] hover:bg-rose-500/25 ${self ? 'opacity-40 cursor-not-allowed' : ''}">删除</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function adminUpdateUser(userId, payload, successText) {
+      try {
+        const resp = await authFetch('/api/admin/users/' + userId + '/role', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        showToast(successText || '用户权限已更新');
+        await loadAdminUsers();
+      } catch (err) {
+        showToast('操作失败：' + err.message);
+      }
+    }
+
+    function adminApproveOperator(userId) {
+      adminUpdateUser(userId, { approve_upgrade: true }, '已批准为值班员 Operator');
+    }
+
+    function adminSetRole(userId, role) {
+      adminUpdateUser(userId, { role }, '角色已设置为 ' + roleLabel(role));
+    }
+
+    function adminToggleStatus(userId, currentStatus) {
+      const next = currentStatus === 'active' ? 'disabled' : 'active';
+      if (next === 'disabled' && !confirm('确认禁用该账号？禁用后该用户将无法登录。')) return;
+      adminUpdateUser(userId, { status: next }, next === 'active' ? '账号已启用' : '账号已禁用');
+    }
+
+    let resetPasswordUserId = null;
+
+    function adminOpenResetPassword(userId) {
+      if (!isAdmin()) return;
+      const target = adminUsers.find((u) => Number(u.id) === Number(userId));
+      if (!target) return;
+      resetPasswordUserId = userId;
+      $('resetPasswordTarget').innerText = '目标用户：' + (target.real_name || target.username || ('ID #' + userId)) + ' (' + (target.username || '--') + ')';
+      $('resetNewPassword').value = '';
+      authHint('resetPasswordHint', '');
+      const modal = $('resetPasswordModal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function closeResetPasswordModal() {
+      const modal = $('resetPasswordModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+      resetPasswordUserId = null;
+    }
+
+    async function handleAdminResetPassword(event) {
+      event.preventDefault();
+      authHint('resetPasswordHint', '');
+      const newPassword = $('resetNewPassword').value || '';
+      if (newPassword.length < 6) {
+        authHint('resetPasswordHint', '新密码至少需要 6 位');
+        return;
+      }
+      if (!resetPasswordUserId) return;
+      const btn = event.submitter;
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await authFetch('/api/admin/users/' + resetPasswordUserId + '/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ new_password: newPassword })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        closeResetPasswordModal();
+        showToast('用户密码已重置');
+      } catch (err) {
+        authHint('resetPasswordHint', '重置失败：' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function adminDeleteUser(userId) {
+      const target = adminUsers.find((u) => Number(u.id) === Number(userId));
+      const name = target ? (target.real_name || target.username) : ('ID #' + userId);
+      if (!confirm('确认删除用户「' + name + '」？删除后无法恢复。')) return;
+      try {
+        const resp = await authFetch('/api/admin/users/' + userId, { method: 'DELETE' });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        showToast('用户已删除');
+        await loadAdminUsers();
+      } catch (err) {
+        showToast('删除失败：' + err.message);
+      }
     }
 
     function showToast(msg) {

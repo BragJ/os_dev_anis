@@ -14,6 +14,8 @@ import threading
 import time
 from datetime import datetime
 
+from auth import ROLES, STATUSES, hash_password
+
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(PROJECT_DIR, "data", "anis.db")
 DEFAULT_SAMPLE_NO = "B04"
@@ -101,6 +103,21 @@ CREATE TABLE IF NOT EXISTS beam_time_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_beam_time_history_created ON beam_time_history(id);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    real_name TEXT NOT NULL,
+    dept TEXT DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    status TEXT NOT NULL DEFAULT 'active',
+    upgrade_requested INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_role_status ON users(role, status);
 """
 
 BEAM_TIME_HISTORY_SCHEMA_VERSION = "2"
@@ -235,6 +252,62 @@ class AnisDB:
                     if name not in log_columns:
                         conn.execute(ddl)
                 conn.commit()
+            finally:
+                conn.close()
+
+    def ensure_initial_admin(
+        self,
+        username: str = "admin",
+        password: str | None = None,
+        real_name: str = "系统管理员",
+    ) -> bool:
+        """没有管理员账号时创建初始管理员；返回是否新建。"""
+        admin_name = (username or "admin").strip() or "admin"
+        with self._lock:
+            conn = self._connect()
+            try:
+                existing = conn.execute(
+            "SELECT id FROM users WHERE role='admin' AND status='active' LIMIT 1"
+                ).fetchone()
+                if existing is not None:
+                    return False
+                row = conn.execute(
+                    "SELECT id FROM users WHERE username=?", (admin_name,)
+                ).fetchone()
+                if row is not None:
+                    conn.execute(
+                        "UPDATE users SET role='admin', status='active', "
+                        "upgrade_requested=0 WHERE id=?",
+                        (int(row["id"]),),
+                    )
+                    conn.commit()
+                    return False
+                if not password:
+                    return False
+                conn.execute(
+                    "INSERT INTO users(username, real_name, dept, password_hash, role, "
+                    "status, upgrade_requested, created_at) VALUES (?, ?, '', ?, 'admin', "
+                    "'active', 0, ?)",
+                    (
+                        admin_name,
+                        (real_name or "系统管理员").strip() or "系统管理员",
+                        hash_password(str(password)),
+                        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    ),
+                )
+                conn.commit()
+                return True
+            finally:
+                conn.close()
+
+    def has_admin(self) -> bool:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT 1 FROM users WHERE role='admin' AND status='active' LIMIT 1"
+                ).fetchone()
+                return row is not None
             finally:
                 conn.close()
 
@@ -548,6 +621,193 @@ class AnisDB:
                     (capped,),
                 ).fetchall()
                 return [dict(row) for row in rows]
+            finally:
+                conn.close()
+
+    # --- 用户与三级权限 -------------------------------------------------
+    @staticmethod
+    def _public_user(row: sqlite3.Row | dict | None) -> dict | None:
+        if row is None:
+            return None
+        data = dict(row)
+        allowed = (
+            "id",
+            "username",
+            "real_name",
+            "dept",
+            "role",
+            "status",
+            "upgrade_requested",
+            "created_at",
+            "last_login_at",
+        )
+        return {key: data.get(key) for key in allowed}
+
+    def create_user(
+        self,
+        username: str,
+        real_name: str,
+        password_hash: str,
+        dept: str = "",
+        role: str = "viewer",
+        upgrade_requested: int = 0,
+        status: str = "active",
+    ) -> dict:
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "INSERT INTO users(username, real_name, dept, password_hash, role, "
+                    "status, upgrade_requested, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        str(username).strip(),
+                        str(real_name).strip(),
+                        str(dept or "").strip(),
+                        str(password_hash),
+                        str(role),
+                        str(status),
+                        1 if upgrade_requested else 0,
+                        stamp,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM users WHERE id=?", (int(cur.lastrowid),)).fetchone()
+                return self._public_user(row) or {}
+            finally:
+                conn.close()
+
+    def get_user_by_username(self, username: str) -> dict | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM users WHERE username=?", (str(username).strip(),)
+                ).fetchone()
+                return dict(row) if row is not None else None
+            finally:
+                conn.close()
+
+    def get_user(self, user_id: int) -> dict | None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT * FROM users WHERE id=?", (int(user_id),)).fetchone()
+                return dict(row) if row is not None else None
+            finally:
+                conn.close()
+
+    def get_public_user(self, user_id: int) -> dict | None:
+        return self._public_user(self.get_user(user_id))
+
+    def list_users(self) -> list[dict]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT id, username, real_name, dept, role, status, upgrade_requested, "
+                    "created_at, last_login_at FROM users ORDER BY id ASC"
+                ).fetchall()
+                return [dict(row) for row in rows]
+            finally:
+                conn.close()
+
+    def mark_user_login(self, user_id: int) -> None:
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("UPDATE users SET last_login_at=? WHERE id=?", (stamp, int(user_id)))
+                conn.commit()
+            finally:
+                conn.close()
+
+    def change_user_password(self, user_id: int, new_password_hash: str) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "UPDATE users SET password_hash=? WHERE id=?",
+                    (str(new_password_hash), int(user_id)),
+                )
+                if cur.rowcount <= 0:
+                    raise KeyError("用户不存在")
+                conn.commit()
+            finally:
+                conn.close()
+
+    def delete_user(self, target_user_id: int, actor_user_id: int) -> None:
+        """删除用户；禁止删除自己或最后一个活跃管理员。"""
+        target_id = int(target_user_id)
+        actor_id = int(actor_user_id)
+        if target_id == actor_id:
+            raise PermissionError("不能删除当前登录的管理员自己")
+        with self._lock:
+            conn = self._connect()
+            try:
+                target = conn.execute("SELECT * FROM users WHERE id=?", (target_id,)).fetchone()
+                if target is None:
+                    raise KeyError("用户不存在")
+                if target["role"] == "admin" and target["status"] == "active":
+                    admins = conn.execute(
+                        "SELECT COUNT(*) AS n FROM users WHERE role='admin' AND status='active'"
+                    ).fetchone()["n"]
+                    if int(admins) <= 1:
+                        raise PermissionError("不能删除最后一个活跃管理员")
+                conn.execute("DELETE FROM users WHERE id=?", (target_id,))
+                conn.commit()
+            finally:
+                conn.close()
+
+    def update_user_admin(
+        self,
+        target_user_id: int,
+        actor_user_id: int,
+        role: str | None = None,
+        status: str | None = None,
+        approve_upgrade: bool = False,
+    ) -> dict:
+        """管理员修改用户；拒绝自禁用和撤销最后一个管理员。"""
+        target_id = int(target_user_id)
+        actor_id = int(actor_user_id)
+        if role is not None and role not in ROLES:
+            raise ValueError("角色必须是 admin / operator / viewer")
+        if status is not None and status not in STATUSES:
+            raise ValueError("账号状态必须是 active / disabled")
+        with self._lock:
+            conn = self._connect()
+            try:
+                target = conn.execute("SELECT * FROM users WHERE id=?", (target_id,)).fetchone()
+                if target is None:
+                    raise KeyError("用户不存在")
+                if target_id == actor_id and status == "disabled":
+                    raise PermissionError("管理员不能禁用自己")
+                if target_id == actor_id and role is not None and role != "admin":
+                    raise PermissionError("管理员不能撤销自己的管理员权限")
+                new_role = target["role"] if role is None else role
+                if approve_upgrade and role is None and new_role == "viewer":
+                    new_role = "operator"
+                new_status = target["status"] if status is None else status
+                if target["role"] == "admin" and new_role != "admin":
+                    admins = conn.execute(
+                        "SELECT COUNT(*) AS n FROM users WHERE role='admin' AND status='active'"
+                    ).fetchone()["n"]
+                    if int(admins) <= 1:
+                        raise PermissionError("不能撤销最后一个管理员")
+                if target["role"] == "admin" and new_status == "disabled":
+                    admins = conn.execute(
+                        "SELECT COUNT(*) AS n FROM users WHERE role='admin' AND status='active'"
+                    ).fetchone()["n"]
+                    if int(admins) <= 1:
+                        raise PermissionError("不能禁用最后一个管理员")
+                upgrade_requested = 0 if approve_upgrade or role is not None else target["upgrade_requested"]
+                conn.execute(
+                    "UPDATE users SET role=?, status=?, upgrade_requested=? WHERE id=?",
+                    (new_role, new_status, int(upgrade_requested), target_id),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM users WHERE id=?", (target_id,)).fetchone()
+                return self._public_user(row) or {}
             finally:
                 conn.close()
 

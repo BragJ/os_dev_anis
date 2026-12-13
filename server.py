@@ -11,6 +11,7 @@ import argparse
 import csv
 import io
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -18,11 +19,21 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import auth
+from auth import (
+    AuthError,
+    create_access_token,
+    decode_access_token,
+    get_jwt_secret,
+    hash_password,
+    verify_password,
+)
 from db import AnisDB, now_ms
 from epics_env import ReadOnlyPVClient
 from proton_db import (
@@ -170,6 +181,34 @@ class BeamTimeBatchPayload(BaseModel):
     items: list[BeamTimeItemPayload] = Field(default_factory=list, max_length=500)
 
 
+class RegisterPayload(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    real_name: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=8, max_length=128)
+    dept: str = Field(default="", max_length=128)
+    request_operator: bool = False
+
+
+class LoginPayload(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AdminUserUpdatePayload(BaseModel):
+    role: str | None = None
+    status: str | None = None
+    approve_upgrade: bool = False
+
+
+class ChangePasswordPayload(BaseModel):
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class ResetPasswordPayload(BaseModel):
+    new_password: str = Field(min_length=6, max_length=128)
+
+
 BEAMTIME = ProtonDBService()
 
 
@@ -314,9 +353,81 @@ class AppState:
 STATE = AppState()
 
 
+def _configured_admin_password() -> str:
+    password = (os.getenv("ANIS_ADMIN_PASS") or "").strip()
+    if password:
+        return password
+    # 首次部署且用户未配置时生成随机密码，避免使用固定弱口令。
+    generated = secrets.token_urlsafe(18)
+    with open(auth.DOTENV_FILE, "a", encoding="utf-8") as handle:
+        handle.write("\nANIS_ADMIN_PASS=%s\n" % generated)
+    os.environ["ANIS_ADMIN_PASS"] = generated
+    return generated
+
+
+def seed_initial_admin() -> None:
+    """仅当数据库中没有管理员时初始化 .env 指定的管理员账号。"""
+    if STATE.db.has_admin():
+        return
+    auth.load_env_file()
+    username = (os.getenv("ANIS_ADMIN_USER") or "admin").strip() or "admin"
+    password = _configured_admin_password()
+    STATE.db.ensure_initial_admin(username=username, password=password)
+
+
+def _bearer_token(request: Request) -> str | None:
+    header = request.headers.get("Authorization") or ""
+    if not header.lower().startswith("bearer "):
+        return None
+    return header[7:].strip() or None
+
+
+def current_user_optional(request: Request) -> dict | None:
+    token = _bearer_token(request)
+    if not token:
+        return None
+    try:
+        payload = decode_access_token(token, get_jwt_secret())
+        user_id = int(payload.get("sub"))
+    except (AuthError, TypeError, ValueError):
+        return None
+    user = STATE.db.get_user(user_id)
+    if user is None or user.get("status") != "active":
+        return None
+    return {
+        "id": int(user["id"]),
+        "username": str(user["username"]),
+        "real_name": str(user["real_name"]),
+        "dept": str(user.get("dept") or ""),
+        "role": str(user["role"]),
+        "status": str(user["status"]),
+        "upgrade_requested": int(user.get("upgrade_requested") or 0),
+    }
+
+
+def current_user_required(user: dict | None = Depends(current_user_optional)) -> dict:
+    if user is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    return user
+
+
+def require_operator(user: dict | None = Depends(current_user_optional)) -> dict:
+    if user is None or user.get("role") not in ("operator", "admin"):
+        raise HTTPException(status_code=403, detail="需要值班员或管理员权限")
+    return user
+
+
+def require_admin(user: dict | None = Depends(current_user_optional)) -> dict:
+    if user is None or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return user
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    auth.load_env_file()
     load_dotenv()
+    seed_initial_admin()
     STATE.start()
     try:
         yield
@@ -328,9 +439,13 @@ app = FastAPI(title="ANIS BL11 By-Shutter Recorder", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:8011", "http://localhost:8011"],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+STATIC_DIR = os.path.join(PROJECT_DIR, "static")
+os.makedirs(STATIC_DIR, exist_ok=True)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.get("/")
@@ -343,6 +458,148 @@ def index():
 @app.get("/api/state")
 def api_state():
     return STATE.build_state()
+
+
+@app.post("/api/auth/register")
+def api_register(payload: RegisterPayload):
+    username = payload.username.strip()
+    real_name = payload.real_name.strip()
+    dept = payload.dept.strip()
+    if not username or not real_name:
+        raise HTTPException(status_code=400, detail="账号和真实姓名不能为空")
+    if STATE.db.get_user_by_username(username) is not None:
+        raise HTTPException(status_code=409, detail="该登录账号已存在")
+    try:
+        user = STATE.db.create_user(
+            username=username,
+            real_name=real_name,
+            password_hash=hash_password(payload.password),
+            dept=dept,
+            role="viewer",
+            upgrade_requested=1 if payload.request_operator else 0,
+            status="active",
+        )
+    except Exception as exc:  # noqa: BLE001 - 唯一约束等注册错误统一返回 409
+        if "UNIQUE" in str(exc).upper():
+            raise HTTPException(status_code=409, detail="该登录账号已存在") from exc
+        raise
+    return {"ok": True, "user": user}
+
+
+@app.post("/api/auth/login")
+def api_login(payload: LoginPayload):
+    user = STATE.db.get_user_by_username(payload.username.strip())
+    if user is None or not verify_password(payload.password, user.get("password_hash")):
+        raise HTTPException(status_code=401, detail="账号或密码错误")
+    if user.get("status") != "active":
+        raise HTTPException(status_code=403, detail="账号已被禁用")
+    STATE.db.mark_user_login(int(user["id"]))
+    token = create_access_token(
+        int(user["id"]), str(user["username"]), str(user["role"]), get_jwt_secret()
+    )
+    return {
+        "ok": True,
+        "token": token,
+        "user": {
+            "id": int(user["id"]),
+            "username": str(user["username"]),
+            "real_name": str(user["real_name"]),
+            "role": str(user["role"]),
+            "upgrade_requested": int(user.get("upgrade_requested") or 0),
+        },
+    }
+
+
+@app.get("/api/auth/me")
+def api_auth_me(user: dict = Depends(current_user_required)):
+    return {"ok": True, "user": user}
+
+
+@app.post("/api/auth/change-password")
+def api_change_password(
+    payload: ChangePasswordPayload,
+    user: dict = Depends(current_user_required),
+):
+    stored = STATE.db.get_user(int(user["id"]))
+    if stored is None:
+        raise HTTPException(status_code=400, detail="当前用户不存在")
+    if not verify_password(payload.old_password, stored.get("password_hash")):
+        raise HTTPException(status_code=400, detail="原密码错误")
+    STATE.db.change_user_password(int(user["id"]), hash_password(payload.new_password))
+    STATE.db.log_event("个人密码修改", detail="user=%s" % user["username"])
+    return {"ok": True}
+
+
+@app.get("/api/admin/users")
+def api_admin_users(user: dict = Depends(require_admin)):
+    return {"ok": True, "items": STATE.db.list_users()}
+
+
+@app.post("/api/admin/users/{user_id}/role")
+def api_admin_update_user(
+    user_id: int,
+    payload: AdminUserUpdatePayload,
+    user: dict = Depends(require_admin),
+):
+    if payload.role is not None and payload.role not in ("admin", "operator", "viewer"):
+        raise HTTPException(status_code=400, detail="角色必须是 admin / operator / viewer")
+    if payload.status is not None and payload.status not in ("active", "disabled"):
+        raise HTTPException(status_code=400, detail="账号状态必须是 active / disabled")
+    try:
+        updated = STATE.db.update_user_admin(
+            target_user_id=user_id,
+            actor_user_id=int(user["id"]),
+            role=payload.role,
+            status=payload.status,
+            approve_upgrade=payload.approve_upgrade,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="目标用户不存在") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    STATE.db.log_event(
+        "用户权限调整",
+        detail="admin=%s target=%s role=%s status=%s upgrade=%s"
+        % (user["username"], user_id, payload.role, payload.status, payload.approve_upgrade),
+    )
+    return {"ok": True, "user": updated}
+
+
+@app.post("/api/admin/users/{user_id}/reset-password")
+def api_admin_reset_password(
+    user_id: int,
+    payload: ResetPasswordPayload,
+    user: dict = Depends(require_admin),
+):
+    target = STATE.db.get_user(user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="目标用户不存在")
+    try:
+        STATE.db.change_user_password(user_id, hash_password(payload.new_password))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="目标用户不存在") from exc
+    STATE.db.log_event(
+        "管理员重置密码",
+        detail="admin=%s target=%s" % (user["username"], target["username"]),
+    )
+    return {"ok": True}
+
+
+@app.delete("/api/admin/users/{user_id}")
+def api_admin_delete_user(user_id: int, user: dict = Depends(require_admin)):
+    try:
+        STATE.db.delete_user(user_id, int(user["id"]))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="目标用户不存在") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    STATE.db.log_event(
+        "管理员删除用户",
+        detail="admin=%s target_id=%s" % (user["username"], user_id),
+    )
+    return {"ok": True}
 
 
 @app.get("/api/runs")
@@ -367,30 +624,42 @@ def api_logs(
 
 
 @app.post("/api/logs/clear")
-def api_logs_clear():
+def api_logs_clear(user: dict = Depends(require_admin)):
     removed = STATE.db.clear_logs()
+    STATE.db.log_event(
+        "审计日志清空",
+        detail="admin=%s removed=%d" % (user["username"], removed),
+    )
     return {"ok": True, "removed": removed}
 
 
 @app.post("/api/runs/{run_id}/confirm")
-def api_confirm_run(run_id: int, payload: ConfirmPayload | None = None):
+def api_confirm_run(
+    run_id: int,
+    payload: ConfirmPayload | None = None,
+    user: dict = Depends(require_operator),
+):
     body = payload or ConfirmPayload()
     run = STATE.db.get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run %d 不存在" % run_id)
-    updated = STATE.db.confirm_run(run_id, body.confirmed, body.operator)
+    if bool(run.get("confirmed")) and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="已核签 Run 仅管理员可修订")
+    # 核签人固定取已认证身份，不能由请求体伪造。
+    operator = user["username"]
+    updated = STATE.db.confirm_run(run_id, body.confirmed, operator)
     STATE.db.log_event(
         "Run核签" if body.confirmed else "Run取消核签",
         pv=None,
         value=run_id,
-        detail="operator=%s" % (body.operator or ""),
+        detail="operator=%s" % operator,
         run_id=run_id,
     )
     return {"ok": True, "run": updated}
 
 
 @app.post("/api/settings")
-def api_settings(payload: SettingsPayload):
+def api_settings(payload: SettingsPayload, user: dict = Depends(require_operator)):
     updates = {key: value for key, value in payload.model_dump().items() if value not in (None, "")}
     allowed = {"operator", "leaders", "participants"}
     updates = {key: value for key, value in updates.items() if key in allowed}
