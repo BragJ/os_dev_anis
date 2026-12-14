@@ -420,7 +420,9 @@ class AnisDB:
             try:
                 row = conn.execute(
                     "SELECT id FROM runs WHERE t1_ms IS NULL AND t0_ms IS NULL "
+                    "AND status IN (?, ?) "
                     "ORDER BY id DESC LIMIT 1"
+                    , (STATUS_SWAPPING, STATUS_WAITING)
                 ).fetchone()
                 values = {
                     "run_no": snapshot.get("run_no"),
@@ -443,6 +445,8 @@ class AnisDB:
                     "fluence_a": snapshot.get("fluence_a"),
                     "fluence_b": snapshot.get("fluence_b"),
                     "fluence_c": snapshot.get("fluence_c"),
+                    "door_open_ms": snapshot.get("door_open_ms"),
+                    "door_close_ms": snapshot.get("door_close_ms"),
                     "updated_ms": now_ms(),
                 }
                 if row is None:
@@ -459,8 +463,13 @@ class AnisDB:
                     run_id = int(cur.lastrowid)
                 else:
                     run_id = int(row["id"])
+                    # 门时间属于本次 Run 的周期快照：必须整组覆盖，不能沿用
+                    # 草稿行或更早周期残留的 COALESCE 旧值。
                     assignments = ", ".join(
-                        "%s=COALESCE(?, %s)" % (column, column) for column in values
+                        "%s=COALESCE(?, %s)" % (column, column)
+                        if column not in ("door_open_ms", "door_close_ms")
+                        else "%s=?" % column
+                        for column in values
                     )
                     conn.execute(
                         "UPDATE runs SET %s WHERE id=?" % assignments,
@@ -468,6 +477,20 @@ class AnisDB:
                     )
                 conn.commit()
                 return run_id
+            finally:
+                conn.close()
+
+    def discard_unstarted_door_drafts(self) -> int:
+        """删除尚未进入 t0 的空白换样草稿行，防止重启后跨周期复用门时间。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "DELETE FROM runs WHERE t0_ms IS NULL AND t1_ms IS NULL "
+                    "AND (door_open_ms IS NOT NULL OR door_close_ms IS NOT NULL)"
+                )
+                conn.commit()
+                return max(cur.rowcount, 0)
             finally:
                 conn.close()
 

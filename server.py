@@ -889,7 +889,11 @@ def api_export_csv(category: str | None = Query(default=None)):
             values = []
             for key, _ in CSV_COLUMNS:
                 value = row.get(key)
-                if key in ("door_open_ms", "door_close_ms", "t0_ms", "t1_ms"):
+                if key in ("door_open_ms", "door_close_ms"):
+                    value = format_export_time_full(value)
+                    if value == "":
+                        value = "--"
+                elif key in ("t0_ms", "t1_ms"):
                     value = format_export_time_full(value)
                 elif key.endswith("_ms"):
                     value = ms_to_text(value)

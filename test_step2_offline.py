@@ -366,6 +366,91 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(run["status"], "调试/未启流控")
         self.assertAlmostEqual(run["duration_s"], 18.75)
 
+    def test_door_times_are_not_reused_without_new_door_edge(self):
+        """连续 Shutter 周期中间无门动作时，新 Run 的门时间必须为空。"""
+        self.assertTrue(self.recorder.start())
+
+        door_open_ms = self.clock.now_ms
+        self._fire_and_wait(PV_DOOR, 0)
+        self.clock.advance(100)
+        door_close_ms = self.clock.now_ms
+        self._fire_and_wait(PV_DOOR, 1)
+
+        self.clock.advance(100)
+        self.factory.fire(PV_RUN_NO, 2275)
+        self._fire_and_wait(PV_SHUTTER_ON, 1)
+        self._fire_and_wait(PV_SHUTTER_ON, 0)
+        first = self.db.latest_run()
+        self.assertEqual(first["door_open_ms"], door_open_ms)
+        self.assertEqual(first["door_close_ms"], door_close_ms)
+        self.clock.advance(100)
+        self.factory.fire(PV_RUN_NO, 2276)
+        self._fire_and_wait(PV_SHUTTER_OFF, 1)
+
+        # 第二段直接重开 Shutter，中间没有任何新的屏蔽门边沿。
+        self.clock.advance(100)
+        self.factory.fire(PV_RUN_NO, 2277)
+        self._fire_and_wait(PV_SHUTTER_ON, 1)
+        self._fire_and_wait(PV_SHUTTER_OFF, 0)
+        second = self.db.latest_run()
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertIsNone(second["door_open_ms"])
+        self.assertIsNone(second["door_close_ms"])
+
+        self._fire_and_wait(PV_SHUTTER_ON, 0)
+        self.clock.advance(100)
+        self.factory.fire(PV_RUN_NO, 2278)
+        self._fire_and_wait(PV_SHUTTER_OFF, 1)
+        third = self.db.latest_run()
+        self.assertEqual(third["status"], STATUS_FORMAL)
+        self.assertIsNone(third["door_open_ms"])
+        self.assertIsNone(third["door_close_ms"])
+
+    def test_restart_does_not_reuse_unbound_door_draft(self):
+        """重启后遗留的未建单门草稿必须被清理，不能带入下一周期。"""
+        db = AnisDB(":memory:")
+        db.mark_door_open(1000, "B04")
+        self.assertIsNotNone(db.pending_run())
+
+        clock = FakeClock()
+        factory = FakePVFactory({
+            PV_DOOR: 1,
+            PV_SHUTTER_ON: 0,
+            PV_SHUTTER_OFF: 0,
+            PV_GONGKUANG: GONGKUANG,
+            PV_RUN_NO: 2275,
+            PV_PROPOSAL: "P112026101200001",
+            PV_USER_ID: "user-001",
+            PV_EXP_DESC: "B04",
+            PV_BEAMSIZE: "10X10",
+            PV_RUN_START: "2026-12-11 10:00:00",
+            PV_RUN_END: "2026-12-11 12:00:00",
+            PV_RUNTIME: 7200.0,
+            PV_BEAMTIME: 3600.0,
+            PV_TOTAL_A: 150.0,
+            PV_TOTAL_B: 60.0,
+            PV_TOTAL_C: 30.0,
+            PV_CTRL_STAT: "RUNNING",
+            PV_MAGNET: 1,
+            PV_POWER: 200.0,
+            PV_FLUX_A: 43.3,
+        })
+        recorder = AnisRecorder(db, pv_factory=factory, clock_ms=clock,
+                                delayed_read_s=0.01, connect_timeout=0.5)
+        try:
+            self.assertTrue(recorder.start())
+            self.assertIsNone(db.pending_run())
+
+            factory.fire(PV_SHUTTER_ON, 1, timestamp=clock.now_ms / 1000.0)
+            self.assertTrue(recorder.wait_idle(2.0))
+            time.sleep(0.05)
+            self.assertTrue(recorder.wait_idle(2.0))
+            run = db.latest_run()
+            self.assertIsNone(run["door_open_ms"])
+            self.assertIsNone(run["door_close_ms"])
+        finally:
+            recorder.stop()
+
     def test_none_beamtime_is_frozen_as_null_duration(self):
         self.assertTrue(self.recorder.start())
         self._fire_and_wait(PV_SHUTTER_ON, 1)

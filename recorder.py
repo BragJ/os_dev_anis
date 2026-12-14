@@ -256,8 +256,11 @@ class AnisRecorder:
         self._previous_run_no: float | None = None
         self._active_run: dict | None = None
         self._down_pvs: set[str] = set()
+        # 仅保存“当前快门周期内、尚未被 t0 消费”的门边沿。
+        # 一旦建单或 t1 结单立即清空，绝不跨 Run 复用。
         self._last_door_open_ms: int | None = None
         self._last_door_close_ms: int | None = None
+        self._door_cycle_open = False
 
         self._queue = _SignalQueue()
         self._heap: list[tuple[float, int, str, tuple]] = []
@@ -306,37 +309,31 @@ class AnisRecorder:
         return all_connected
 
     def _seed_door_timestamps(self) -> None:
-        """启动时从库中最近一次 Run 回填门时间戳，避免重启后快照丢失。
+        """服务启动时绝不把历史 Run 的门时间带入下一个快门周期。"""
+        self._clear_pending_door_state(discard_drafts=True)
 
-        门 PV 的边沿只会在服务运行期间被捕获；重启后若现场既不动作、
-        也尚未进入建单阶段，则用最近一条 Run 的历史门时间作为最近值。
-        """
+    def _clear_pending_door_state(self, discard_drafts: bool = False) -> None:
+        """清零待绑定门时间；必要时同时清理库中未进入 t0 的草稿行。"""
+        self._last_door_open_ms = None
+        self._last_door_close_ms = None
+        self._door_cycle_open = False
+        if not discard_drafts:
+            return
         try:
-            latest = self.db.latest_run()
+            self.db.discard_unstarted_door_drafts()
         except Exception:  # noqa: BLE001
             return
-        if not latest:
-            return
-        open_ms = latest.get("door_open_ms")
-        close_ms = latest.get("door_close_ms")
-        self._last_door_open_ms = int(open_ms) if open_ms is not None else None
-        self._last_door_close_ms = int(close_ms) if close_ms is not None else None
 
     def _pending_door_snapshot(self) -> tuple[int | None, int | None]:
-        """返回本次建单应写入的最近一次「门开 / 门关」时间戳。
+        """返回本次建单可绑定的门时间，并把该边沿标记为已消费。
 
-        优先使用运行期间捕获的边沿缓存；缓存缺失时回退到库中尚无 t0 的
-        待建单行（门边沿会先于快门打开写入同一行），最后回退到最近 Run。
+        只有同一快门周期内实际捕获到的开门/关门边沿才有效；消费后立即
+        清零，保证后续 Run 不会复用历史门时间。
         """
+        if not self._door_cycle_open:
+            return None, None
         open_ms, close_ms = self._last_door_open_ms, self._last_door_close_ms
-        if open_ms is not None and close_ms is not None:
-            return open_ms, close_ms
-        pending = self.db.pending_run()
-        if pending:
-            if open_ms is None and pending.get("door_open_ms") is not None:
-                open_ms = int(pending["door_open_ms"])
-            if close_ms is None and pending.get("door_close_ms") is not None:
-                close_ms = int(pending["door_close_ms"])
+        self._clear_pending_door_state()
         return open_ms, close_ms
 
     def _restore_pending_session(self) -> None:
@@ -695,10 +692,21 @@ class AnisRecorder:
         )
 
     def _on_door_edge(self, previous: int, current: int, ts_ms: int) -> None:
+        # 只有“上一 Run 已 t1 结束、下一 Run 尚未 t0 开始”的窗口内，
+        # 门边沿才可能属于下一个 Run；出束期间的门动作只记录日志，
+        # 不更新待绑定缓存，也不创建草稿行。
+        can_bind_next_run = self._active_run is None
+        sample_no = _clean_text(self._read(PV_EXP_DESC))
+        run_id = None
+        if can_bind_next_run:
+            if previous == 1 and current == 0:
+                run_id = self.db.mark_door_open(ts_ms, sample_no)
+            elif previous == 0 and current == 1:
+                run_id = self.db.mark_door_closed(ts_ms, sample_no)
         if previous == 1 and current == 0:
-            self._last_door_open_ms = int(ts_ms)
-            sample_no = _clean_text(self._read(PV_EXP_DESC))
-            run_id = self.db.mark_door_open(ts_ms, sample_no)
+            if can_bind_next_run:
+                self._last_door_open_ms = int(ts_ms)
+                self._door_cycle_open = True
             self.db.log_event(
                 "屏蔽门开启",
                 ts_ms=ts_ms,
@@ -709,9 +717,9 @@ class AnisRecorder:
                 run_id=run_id,
             )
         elif previous == 0 and current == 1:
-            self._last_door_close_ms = int(ts_ms)
-            sample_no = _clean_text(self._read(PV_EXP_DESC))
-            run_id = self.db.mark_door_closed(ts_ms, sample_no)
+            if can_bind_next_run:
+                self._last_door_close_ms = int(ts_ms)
+                self._door_cycle_open = True
             self.db.log_event(
                 "屏蔽门关闭",
                 ts_ms=ts_ms,
@@ -850,6 +858,7 @@ class AnisRecorder:
                 category="INTERLOCK",
                 message="联锁告警：收到中子开关关闭脉冲但没有有效 t0，拒绝归档",
             )
+            self._clear_pending_door_state(discard_drafts=True)
             return
 
         t0_ms = int(active["t0_ms"])
@@ -924,6 +933,7 @@ class AnisRecorder:
         )
         self._previous_run_no = run_no_t1
         self._active_run = None
+        self._clear_pending_door_state(discard_drafts=True)
 
     def _record_gongkuang(self, raw, ts_ms: int) -> Gongkuang | None:
         if raw is None:
