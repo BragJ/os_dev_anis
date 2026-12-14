@@ -760,6 +760,7 @@ class AnisRecorder:
         run_start = _as_text_value(self._read(PV_RUN_START))
         runtime = _as_float(self._read(PV_RUNTIME))
         beamtime = _as_float(self._read(PV_BEAMTIME))
+        power_kw = _as_float(self._read(PV_POWER))
         # 三档积分注量每个 Run 由 0 重新累积，t0 不采起始底数，留待 t1 冻结。
         door_open_ms, door_close_ms = self._pending_door_snapshot()
 
@@ -790,7 +791,7 @@ class AnisRecorder:
                 "fc": parsed.fc if parsed else None,
                 "tf": parsed.tf if parsed else None,
                 "magnet": parsed.magnet if parsed else None,
-                "power_kw": parsed.power_kw if parsed else None,
+                "power_kw": power_kw,
                 "proposal_id": proposal_id,
                 "user_id": user_id,
                 "exp_desc": exp_desc,
@@ -810,10 +811,11 @@ class AnisRecorder:
             pv=PV_RUN_NO,
             value=run_no,
             category="SHUTTER",
-            message="Run #%s 快照锁定：样品 %s，课题 %s，孔道 %s，束斑 %s，Total / ≥1MeV / ≥10MeV 注量待 t1 冻结"
+            message="Run #%s 快照锁定：样品 %s，课题 %s，孔道 %s，束斑 %s，功率 %s kW"
                     % ("--" if run_no is None else int(run_no), exp_desc or "--",
                        proposal_id or "--", parsed.channel_label if parsed else "--",
-                       beamsize or "--"),
+                       beamsize or "--",
+                       "--" if power_kw is None else "%.2f" % power_kw),
             run_id=run_id,
         )
 

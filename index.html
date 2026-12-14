@@ -2340,6 +2340,7 @@
     function normalizeAuditLogText(raw) {
       let text = String(raw == null ? '' : raw).trim();
       if (!text) return '';
+      text = text.replace(/^(Run #[^：:\n]*\s*快照锁定：.*?)，\s*(?:A\/B\/C\s*注量待\s*t1\s*冻结|Total\s*\/\s*≥1MeV\s*\/\s*≥10MeV\s*注量待\s*t1\s*冻结)\s*$/, '$1');
       text = text.replace(/^(屏蔽门(?:开启|关闭)[：:].*?)，\s*实验描述.*$/, '$1');
       text = text.replace(/A\/B\/C\s*冻结注量\s*([^，\n]+)/g, (_, values) =>
         `注量(Total / ≥1MeV / ≥10MeV)：${values.trim()} (10^9 n/cm²)`);

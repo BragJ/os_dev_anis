@@ -178,6 +178,13 @@ def normalize_audit_message(message) -> str:
     text = str(message or "").strip()
     if not text:
         return ""
+    # 快照锁定发生在 t0，注量必为 0，历史尾注不再展示。
+    text = re.sub(
+        r"^(Run #[^：:\n]*\s*快照锁定：.*?)，\s*(?:A/B/C\s*注量待\s*t1\s*冻结|"
+        r"Total\s*/\s*≥1MeV\s*/\s*≥10MeV\s*注量待\s*t1\s*冻结)\s*$",
+        r"\1",
+        text,
+    )
     # 屏蔽门日志历史上会追加“，实验描述 xxx”，展示时统一去掉。
     text = re.sub(
         r"^(屏蔽门(?:开启|关闭)[：:].*?)，\s*实验描述[^\n]*$",

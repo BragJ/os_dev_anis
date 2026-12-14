@@ -141,7 +141,9 @@ class AuditMessageNormalizationTest(unittest.TestCase):
             "Run #2274 已归档：时长 153569.3 s，A/B/C 冻结注量 7327.39 / 4164.2 / 2642.665，判定为「调试/未启流控」":
                 "Run #2274 已归档：束流时长 153569.3 s，注量(Total / ≥1MeV / ≥10MeV)：7327.39 / 4164.2 / 2642.665 (10^9 n/cm²)，判定为「调试/未启流控」",
             "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10，A/B/C 注量待 t1 冻结":
-                "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10，Total / ≥1MeV / ≥10MeV 注量待 t1 冻结",
+                "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10",
+            "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10，Total / ≥1MeV / ≥10MeV 注量待 t1 冻结":
+                "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10",
         }
         for raw, expected in cases.items():
             with self.subTest(raw=raw):
@@ -288,6 +290,10 @@ class RecorderTest(unittest.TestCase):
         self.assertIn("屏蔽门开启：散射室进入换样状态", door_msgs)
         self.assertIn("屏蔽门关闭：闭锁复位，进入待出束状态", door_msgs)
         self.assertFalse(any("实验描述" in msg for msg in door_msgs))
+
+        snapshot_log = next(row for row in logs if row["event"] == "Shutter快照锁定")
+        self.assertIn("功率 200.00 kW", snapshot_log["message"])
+        self.assertNotIn("注量待 t1 冻结", snapshot_log["message"])
 
         archive_log = next(row for row in logs if row["event"] == "归档")
         self.assertIn("注量(Total / ≥1MeV / ≥10MeV)：150.000 / 50.000 / 25.000", archive_log["message"])
