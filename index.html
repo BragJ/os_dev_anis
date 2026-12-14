@@ -43,8 +43,12 @@
 
   <!-- ================= 顶部全局状态栏 ================= -->
   <header class="h-16 bg-[#0f172a]/95 backdrop-blur-md border-b border-slate-800 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-40">
-    <div class="flex items-center gap-3">
-      <div class="w-9 h-9 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center text-white font-bold shadow-lg shadow-orange-500/20">
+    <div class="flex items-center gap-3 min-w-0">
+      <button type="button" id="navToggleBtn" onclick="toggleNavSidebar()" title="展开/收起功能导航栏"
+        class="w-9 h-9 shrink-0 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-300 hover:text-white border border-slate-700 flex items-center justify-center transition-all" aria-label="展开/收起功能导航栏" aria-controls="mainNavSidebar" aria-expanded="false">
+        <i class="ph ph-list text-xl"></i>
+      </button>
+      <div class="w-9 h-9 shrink-0 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center text-white font-bold shadow-lg shadow-orange-500/20">
         <i class="ph ph-crosshair text-xl"></i>
       </div>
       <div>
@@ -109,9 +113,9 @@
   <div class="flex-1 flex flex-col lg:flex-row w-full min-h-0">
 
     <!-- 左侧扁平 Tab 导航栏 -->
-    <aside class="w-full lg:w-56 shrink-0 bg-[#0b111e] border-b lg:border-b-0 lg:border-r border-slate-800 p-3 flex flex-row lg:flex-col justify-between gap-2">
+    <aside id="mainNavSidebar" class="hidden w-full lg:w-56 shrink-0 bg-[#0b111e] border-b lg:border-b-0 lg:border-r border-slate-800 p-3 flex-row lg:flex-col justify-between gap-2">
       <nav class="flex flex-row lg:flex-col gap-1.5 w-full">
-        <button type="button" id="nav-monitor" onclick="switchMainTab('monitor')"
+        <button type="button" id="nav-monitor" onclick="switchMainTab('monitor'); toggleNavSidebar(false)"
           class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm shadow-sky-500/10">
           <span class="flex items-center gap-2">
             <i class="ph ph-monitor text-base text-sky-400"></i>
@@ -120,7 +124,7 @@
           <span id="navBadgeRuns" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/25 text-sky-200">-- 条</span>
         </button>
 
-        <button type="button" id="nav-beamtime" onclick="switchMainTab('beamtime')"
+        <button type="button" id="nav-beamtime" onclick="switchMainTab('beamtime'); toggleNavSidebar(false)"
           class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
           <span class="flex items-center gap-2">
             <i class="ph ph-calculator text-base text-emerald-400"></i>
@@ -129,7 +133,7 @@
           <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">核算</span>
         </button>
 
-        <button type="button" id="nav-admin" onclick="switchMainTab('admin')" class="hidden w-full items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
+        <button type="button" id="nav-admin" onclick="switchMainTab('admin'); toggleNavSidebar(false)" class="hidden w-full items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
           <span class="flex items-center gap-2">
             <i class="ph ph-shield-check text-base text-amber-400"></i>
             <span>用户权限审批</span>
@@ -493,29 +497,29 @@
       </div>
 
       <!-- 表格主体 -->
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs border-collapse">
+      <div class="overflow-x-hidden">
+        <table class="w-full table-fixed text-left text-xs border-collapse">
           <thead>
-            <tr class="bg-slate-900/90 text-slate-200 font-mono text-xs border-b border-slate-800 whitespace-nowrap">
-              <th class="py-2.5 px-2.5">Run号 (流控只读)</th>
-              <th class="py-2.5 px-2.5">Proposal ID</th>
-              <th class="py-2.5 px-2.5">UserID</th>
-              <th class="py-2.5 px-2.5">实验描述</th>
-              <th class="py-2.5 px-2.5">孔道工况 &amp; BeamSize</th>
-              <th class="py-2.5 px-2.5">FC / TF / 磁铁</th>
-              <th class="py-2.5 px-2.5 text-amber-300/90">屏蔽门开启</th>
-              <th class="py-2.5 px-2.5 text-amber-300">屏蔽门关闭</th>
-              <th class="py-2.5 px-2.5 text-rose-400">中子开关开启 (t₀)</th>
-              <th class="py-2.5 px-2.5 text-emerald-400">中子开关关闭 (t₁)</th>
-              <th class="py-2.5 px-2.5 text-right">时长(s)</th>
-              <th class="py-2.5 px-2.5 text-right">Total 注量 (n/cm²)</th>
-              <th class="py-2.5 px-2.5 text-right">En≥1MeV 注量 (n/cm²)</th>
-              <th class="py-2.5 px-2.5 text-right">En≥10MeV 注量 (n/cm²)</th>
-              <th class="py-2.5 px-2.5">分类/状态</th>
-              <th class="py-2.5 px-2.5">值班/客户确认</th>
+            <tr class="bg-slate-900/90 text-slate-200 font-mono text-xs border-b border-slate-800 leading-tight">
+              <th class="px-1.5 py-2 text-[11px] leading-tight">Run号</th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight">Proposal ID</th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight">UserID</th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight">实验描述</th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight">孔道工况<span class="text-[10px] opacity-80 block">/ &amp; BeamSize</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight">FC / TF / 磁铁</th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-amber-300/90">屏蔽门<span class="text-[10px] opacity-80 block">开启</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-amber-300">屏蔽门<span class="text-[10px] opacity-80 block">关闭</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-rose-400">中子开关<span class="text-[10px] opacity-80 block">开启 (t₀)</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-emerald-400">中子开关<span class="text-[10px] opacity-80 block">关闭 (t₁)</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-right">时长<span class="text-[10px] opacity-80 block">(s)</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-right">Total 注量<span class="text-[10px] opacity-80 block">(n/cm²)</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-right">En≥1MeV<span class="text-[10px] opacity-80 block">注量 (n/cm²)</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight text-right">En≥10MeV<span class="text-[10px] opacity-80 block">注量 (n/cm²)</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight">分类<span class="text-[10px] opacity-80 block">状态</span></th>
+              <th class="px-1.5 py-2 text-[11px] leading-tight">值班确认</th>
             </tr>
           </thead>
-          <tbody id="runTableBody" class="divide-y divide-slate-800/70 font-mono text-xs">
+          <tbody id="runTableBody" class="divide-y divide-slate-800/70 font-mono text-[11px]">
             <!-- JS 渲染 -->
           </tbody>
         </table>
@@ -1000,6 +1004,21 @@
     };
 
     // ================= 左侧一级 Tab 切换 =================
+    function toggleNavSidebar(force) {
+      const aside = $('mainNavSidebar');
+      const btn = $('navToggleBtn');
+      if (!aside) return;
+      const expand = typeof force === 'boolean' ? force : aside.classList.contains('hidden');
+      if (expand) {
+        aside.classList.remove('hidden');
+        aside.classList.add('flex');
+      } else {
+        aside.classList.add('hidden');
+        aside.classList.remove('flex');
+      }
+      if (btn) btn.setAttribute('aria-expanded', expand ? 'true' : 'false');
+    }
+
     function switchMainTab(tab) {
       if (tab === 'admin' && (!authUser || authUser.role !== 'admin')) {
         showToast('仅管理员可访问用户权限审批');
@@ -2184,6 +2203,27 @@
       return Number.isFinite(num) ? num.toFixed(3) : '--';
     }
 
+    function balanceRunTableColumns(tbody) {
+      const rows = Array.from(tbody.children);
+      if (!rows.length) return;
+      const widths = Array(16).fill(0);
+      rows.forEach((row) => {
+        Array.from(row.children).forEach((cell, idx) => {
+          if (idx >= widths.length) return;
+          cell.style.width = '';
+          widths[idx] = Math.max(widths[idx], Math.ceil(cell.getBoundingClientRect().width));
+        });
+      });
+      const total = widths.reduce((sum, width) => sum + width, 0);
+      if (!total) return;
+      rows.forEach((row) => {
+        Array.from(row.children).forEach((cell, idx) => {
+          if (idx >= widths.length) return;
+          cell.style.width = ((widths[idx] / total) * 100).toFixed(3) + '%';
+        });
+      });
+    }
+
     async function loadRuns() {
       const url = '/api/runs?limit=200' + (runFilter ? ('&category=' + encodeURIComponent(runFilter)) : '');
       const resp = await fetch(url, { cache: 'no-store' });
@@ -2218,35 +2258,35 @@
         tr.className = isDebug ? "bg-slate-900/30 text-slate-500 hover:bg-slate-800/30 transition-colors"
                                : "hover:bg-slate-800/50 text-slate-200 transition-colors";
         tr.innerHTML = `
-          <td class="py-2.5 px-2.5 font-bold whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-sky-400'}">#${r.run_no ?? '--'}</td>
-          <td class="py-2.5 px-2.5 whitespace-nowrap">${escapeHtml(r.proposal_id || '--')}</td>
-          <td class="py-2.5 px-2.5 text-sky-300 whitespace-nowrap">${escapeHtml(r.user_id || '--')}</td>
-          <td class="py-2.5 px-2.5 whitespace-nowrap ${isDebug ? 'text-slate-500' : 'text-amber-300 font-semibold'}">${escapeHtml(r.exp_desc || '--')}</td>
-          <td class="py-2.5 px-2.5">
-            <div class="text-emerald-300 font-semibold whitespace-nowrap">${escapeHtml(r.channels || '--')}</div>
-            <div class="text-[11px] text-slate-400 whitespace-nowrap">${escapeHtml(r.code || '')} · 束斑 ${escapeHtml(r.beamsize || '--')}</div>
+          <td class="px-1.5 py-2.5 text-xs font-bold ${isDebug ? 'text-slate-500' : 'text-sky-400'}">#${r.run_no ?? '--'}</td>
+          <td class="px-1.5 py-2.5 text-xs [overflow-wrap:anywhere]">${escapeHtml(r.proposal_id || '--')}</td>
+          <td class="px-1.5 py-2.5 text-xs text-sky-300 [overflow-wrap:anywhere]">${escapeHtml(r.user_id || '--')}</td>
+          <td class="px-1.5 py-2.5 text-xs [overflow-wrap:anywhere] ${isDebug ? 'text-slate-500' : 'text-amber-300 font-semibold'}">${escapeHtml(r.exp_desc || '--')}</td>
+          <td class="px-1.5 py-2.5 text-xs">
+            <div class="text-emerald-300 font-semibold">${escapeHtml(r.channels || '--')}</div>
+            <div class="text-[10px] text-slate-400 [overflow-wrap:anywhere]">${escapeHtml(r.code || '')} · 束斑 ${escapeHtml(r.beamsize || '--')}</div>
           </td>
-          <td class="py-2.5 px-2.5">
-            <div class="text-xs text-slate-200 whitespace-nowrap">FC ${escapeHtml(r.fc || '--')} · TF ${escapeHtml(r.tf || '--')}</div>
-            <div class="text-[11px] text-slate-400 whitespace-nowrap">磁铁 ${escapeHtml(r.magnet || '--')} · ${r.power_kw != null ? Number(r.power_kw).toFixed(1) + ' kW' : '--'}</div>
+          <td class="px-1.5 py-2.5 text-xs">
+            <div class="text-xs text-slate-200 [overflow-wrap:anywhere]">FC ${escapeHtml(r.fc || '--')} · TF ${escapeHtml(r.tf || '--')}</div>
+            <div class="text-[10px] text-slate-400 [overflow-wrap:anywhere]">磁铁 ${escapeHtml(r.magnet || '--')} · ${r.power_kw != null ? Number(r.power_kw).toFixed(1) + ' kW' : '--'}</div>
           </td>
-          <td class="py-2.5 px-2.5 text-amber-300/90 whitespace-nowrap">${formatTableTimeMdHms(r.door_open_ms)}</td>
-          <td class="py-2.5 px-2.5 text-amber-300 whitespace-nowrap">${formatTableTimeMdHms(r.door_close_ms)}</td>
-          <td class="py-2.5 px-2.5 text-rose-400 whitespace-nowrap">${formatTableTimeMdHms(r.t0_ms)}</td>
-          <td class="py-2.5 px-2.5 text-emerald-400 whitespace-nowrap">${formatTableTimeMdHms(r.t1_ms)}</td>
-          <td class="py-2.5 px-2.5 text-right font-bold">${r.duration_s != null ? Number(r.duration_s).toFixed(1) : '--'}</td>
-          <td class="py-2.5 px-2.5 text-right text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_a)}</td>
-          <td class="py-2.5 px-2.5 text-right text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_b)}</td>
-          <td class="py-2.5 px-2.5 text-right text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_c)}</td>
-          <td class="py-2.5 px-2.5">
-            <span class="px-2 py-0.5 rounded text-[11px] font-sans font-semibold whitespace-nowrap ${isDebug ? 'bg-slate-800 text-slate-400' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}">
+          <td class="px-1.5 py-2.5 text-xs text-amber-300/90">${formatTableTimeMdHms(r.door_open_ms)}</td>
+          <td class="px-1.5 py-2.5 text-xs text-amber-300">${formatTableTimeMdHms(r.door_close_ms)}</td>
+          <td class="px-1.5 py-2.5 text-xs text-rose-400">${formatTableTimeMdHms(r.t0_ms)}</td>
+          <td class="px-1.5 py-2.5 text-xs text-emerald-400">${formatTableTimeMdHms(r.t1_ms)}</td>
+          <td class="px-1.5 py-2.5 text-right text-xs font-bold">${r.duration_s != null ? Number(r.duration_s).toFixed(1) : '--'}</td>
+          <td class="px-1.5 py-2.5 text-right text-xs text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_a)}</td>
+          <td class="px-1.5 py-2.5 text-right text-xs text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_b)}</td>
+          <td class="px-1.5 py-2.5 text-right text-xs text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_c)}</td>
+          <td class="px-1.5 py-2.5 text-xs">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold ${isDebug ? 'bg-slate-800 text-slate-400' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}">
               ${escapeHtml(r.classification || r.status || '--')}
             </span>
           </td>
-          <td class="py-2.5 px-2.5 font-sans">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs text-slate-300 max-w-[160px] truncate" title="${escapeHtml(r.confirmed_by || '--')}">${escapeHtml(r.confirmed_by || '--')}</span>
-              <button onclick="confirmRun(${r.id})" ${(!r.confirmed && !isPrivileged()) || (r.confirmed && !isAdmin()) ? 'disabled' : ''} class="px-2.5 py-0.5 rounded text-[11px] font-semibold transition-all whitespace-nowrap ${r.confirmed ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-300 hover:text-white'} ${(!r.confirmed && !isPrivileged()) || (r.confirmed && !isAdmin()) ? 'opacity-40 cursor-not-allowed' : ''}" title="${r.confirmed ? (isAdmin() ? '管理员可修订核签' : '已核签，仅管理员可修订') : (isPrivileged() ? '点击核签' : '需要值班员或管理员权限')}">
+          <td class="px-1.5 py-2.5 text-xs font-sans">
+            <div class="flex flex-col gap-1">
+              <span class="text-[10px] text-slate-300 truncate" title="${escapeHtml(r.confirmed_by || '--')}">${escapeHtml(r.confirmed_by || '--')}</span>
+              <button onclick="confirmRun(${r.id})" ${(!r.confirmed && !isPrivileged()) || (r.confirmed && !isAdmin()) ? 'disabled' : ''} class="px-1.5 py-0.5 rounded text-[10px] font-semibold transition-all ${r.confirmed ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-300 hover:text-white'} ${(!r.confirmed && !isPrivileged()) || (r.confirmed && !isAdmin()) ? 'opacity-40 cursor-not-allowed' : ''}" title="${r.confirmed ? (isAdmin() ? '管理员可修订核签' : '已核签，仅管理员可修订') : (isPrivileged() ? '点击核签' : '需要值班员或管理员权限')}">
                 ${r.confirmed ? '✓ 已核签' : '点击核签'}
               </button>
             </div>
@@ -2257,6 +2297,8 @@
 
       if (!tbody.children.length) {
         tbody.innerHTML = '<tr><td colspan="16" class="py-4 px-2.5 text-center text-slate-400">暂无 Run 记录（等待开门 / 中子开关事件）</td></tr>';
+      } else {
+        requestAnimationFrame(() => balanceRunTableColumns(tbody));
       }
       $('statValidRuns').innerText = validCount;
       $('statTotalSec').innerText = totalSec.toFixed(1);
