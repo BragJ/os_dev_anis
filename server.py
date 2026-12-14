@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -138,14 +138,56 @@ CSV_COLUMNS = [
 ]
 
 
+BEIJING_TZ = timezone(timedelta(hours=8))
+AUDIT_NOISE_EVENTS = {
+    "Web服务启动", "Web服务停止", "系统启动", "系统停止",
+    "日志清空", "审计日志清空", "配置更新", "断线告警", "断线重连恢复",
+    "PV读取异常", "状态机异常", "会话恢复",
+}
+AUDIT_NOISE_MESSAGE_PATTERN = re.compile(
+    r"Web\s*服务已(启动|停止)|记录中枢(启动|停止)|状态机(进入|退出)监听|"
+    r"连接池心跳|健康检查|服务重启恢复(?:出束)?会话"
+)
+
+
 def ms_to_text(value) -> str:
+    """统一按北京时间（UTC+8）格式化毫秒时间戳。"""
     if value in (None, ""):
         return ""
     try:
-        stamp = datetime.fromtimestamp(int(value) / 1000.0, tz=timezone.utc).astimezone()
+        stamp = datetime.fromtimestamp(int(value) / 1000.0, tz=BEIJING_TZ)
         return stamp.strftime("%Y-%m-%d %H:%M:%S")
     except (TypeError, ValueError, OSError):
         return str(value)
+
+
+def is_audit_noise(row: dict) -> bool:
+    event = str(row.get("event") or "").strip()
+    message = str(row.get("message") or "").strip()
+    return event in AUDIT_NOISE_EVENTS or bool(
+        AUDIT_NOISE_MESSAGE_PATTERN.search(message)
+    )
+
+
+def filter_audit_logs(rows: list[dict]) -> list[dict]:
+    return [row for row in rows if not is_audit_noise(row)]
+
+
+def audit_log_text(row: dict) -> str:
+    return str(row.get("message") or row.get("event") or row.get("detail") or "--").strip() or "--"
+
+
+def format_audit_log_line(row: dict) -> str:
+    category = str(row.get("category") or "CONFIG").upper()
+    text = audit_log_text(row)
+    run_id = row.get("run_id")
+    run_tag = " [Run#%s]" % run_id if run_id is not None else ""
+    return "[%s] [%s] %s%s" % (
+        ms_to_text(row.get("ts_ms")) or "--",
+        category,
+        text,
+        run_tag,
+    )
 
 
 def format_export_time_full(value) -> str:
@@ -644,11 +686,11 @@ def api_logs(
     limit: int = Query(default=200, ge=1, le=2000),
     category: str | None = Query(default=None),
 ):
-    items = STATE.db.list_logs(limit=limit, category=category)
+    items = filter_audit_logs(STATE.db.list_logs(limit=limit, category=category))
     for item in items:
         item["time_text"] = ms_to_text(item.get("ts_ms"))
         if not item.get("message"):
-            item["message"] = item.get("event") or ""
+            item["message"] = audit_log_text(item)
     return {"ok": True, "items": items}
 
 
@@ -833,23 +875,20 @@ def api_export_csv(category: str | None = Query(default=None)):
 @app.get("/api/export/log")
 def api_export_log(category: str | None = Query(default=None)):
     os.makedirs(EXPORT_DIR, exist_ok=True)
-    rows = STATE.db.list_logs(limit=100000, category=category)
+    rows = filter_audit_logs(STATE.db.list_logs(limit=100000, category=category))
+    now_bj = datetime.now(BEIJING_TZ)
     path = os.path.join(
-        EXPORT_DIR, "anis_audit_%s.log" % datetime.now().strftime("%Y%m%d_%H%M%S")
+        EXPORT_DIR, "anis_audit_%s.log" % now_bj.strftime("%Y%m%d_%H%M%S")
     )
+    filter_label = ("分类=" + category.strip().upper()) if category and category.strip() else "全部有效实验事件"
     with open(path, "w", encoding="utf-8") as handle:
-        for row in reversed(rows):
-            handle.write(
-                "%s | %-14s | run=%s | pv=%s | value=%s | %s\n"
-                % (
-                    ms_to_text(row.get("ts_ms")),
-                    row.get("event") or "",
-                    row.get("run_id"),
-                    row.get("pv") or "",
-                    row.get("value") or "",
-                    row.get("detail") or "",
-                )
-            )
+        handle.write(
+            "# ANIS BL11 审计日志导出 | 北京时间 (UTC+8) | 生成于 %s | %s\n"
+            % (now_bj.strftime("%Y-%m-%d %H:%M:%S"), filter_label)
+        )
+        handle.write("# 格式: [北京时间] [分类] 事件正文（与前端时间轴一致，最新置顶）\n")
+        for row in rows:
+            handle.write(format_audit_log_line(row) + "\n")
     return FileResponse(path, media_type="text/plain; charset=utf-8",
                         filename=os.path.basename(path))
 

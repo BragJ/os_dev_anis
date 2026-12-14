@@ -2327,16 +2327,14 @@
       const pad = (value) => String(value).padStart(2, '0');
       const formatDate = (date) => {
         if (Number.isNaN(date.getTime())) return '';
-        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' +
-               pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+        return date.getUTCFullYear() + '-' + pad(date.getUTCMonth() + 1) + '-' + pad(date.getUTCDate()) + ' ' +
+               pad(date.getUTCHours()) + ':' + pad(date.getUTCMinutes()) + ':' + pad(date.getUTCSeconds());
       };
       if (row.ts_ms != null && Number.isFinite(Number(row.ts_ms))) {
-        return formatDate(new Date(Number(row.ts_ms))) || '--';
+        return formatDate(new Date(Number(row.ts_ms) + 8 * 3600 * 1000)) || '--';
       }
       const text = String(row.time_text || '').trim();
-      if (!text) return '--';
-      const parsed = new Date(text.replace(' ', 'T').replace(/\.\d+$/, ''));
-      return formatDate(parsed) || text.replace(/\.\d+$/, '');
+      return text || '--';
     }
 
     function buildLogRenderSignature(visibleItems) {
@@ -2503,7 +2501,8 @@
     }
 
     function exportAuditLog() {
-      exportWithAuth('/api/export/log', 'anis_audit_' + new Date().toISOString().slice(0, 10) + '.log');
+      const url = '/api/export/log' + (logFilter ? ('?category=' + encodeURIComponent(logFilter)) : '');
+      exportWithAuth(url, 'anis_audit_' + new Date().toISOString().slice(0, 10) + '.log');
     }
 
     function exportBeamTimeHistory() {
