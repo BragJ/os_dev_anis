@@ -2337,6 +2337,17 @@
       return text || '--';
     }
 
+    function normalizeAuditLogText(raw) {
+      let text = String(raw == null ? '' : raw).trim();
+      if (!text) return '';
+      text = text.replace(/^(屏蔽门(?:开启|关闭)[：:].*?)，\s*实验描述.*$/, '$1');
+      text = text.replace(/A\/B\/C\s*冻结注量\s*([^，\n]+)/g, (_, values) =>
+        `注量(Total / ≥1MeV / ≥10MeV)：${values.trim()} (10^9 n/cm²)`);
+      text = text.replace(/A\/B\/C\s*注量待\s*t1\s*冻结/g, 'Total / ≥1MeV / ≥10MeV 注量待 t1 冻结');
+      text = text.replace(/已归档：\s*时长\s*/g, '已归档：束流时长 ');
+      return text;
+    }
+
     function buildLogRenderSignature(visibleItems) {
       const first = visibleItems[0];
       const last = visibleItems[visibleItems.length - 1];
@@ -2372,7 +2383,7 @@
         container.innerHTML = visibleItems.map((row, idx) => {
           const key = getLogStyleKey(row);
           const cat = (row.category || "CONFIG").toUpperCase();
-          const text = row.message || row.event || "--";
+          const text = normalizeAuditLogText(row.message || row.event || '--') || '--';
           return `
             <div class="flex items-start gap-2.5 leading-relaxed hover:bg-slate-900/60 px-2 py-0.5 rounded ${idx === 0 ? 'bg-slate-900/50 border-l-2 border-sky-400' : ''}">
               <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(formatLogTime(row))}]</span>

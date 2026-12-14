@@ -810,7 +810,7 @@ class AnisRecorder:
             pv=PV_RUN_NO,
             value=run_no,
             category="SHUTTER",
-            message="Run #%s 快照锁定：样品 %s，课题 %s，孔道 %s，束斑 %s，A/B/C 注量待 t1 冻结"
+            message="Run #%s 快照锁定：样品 %s，课题 %s，孔道 %s，束斑 %s，Total / ≥1MeV / ≥10MeV 注量待 t1 冻结"
                     % ("--" if run_no is None else int(run_no), exp_desc or "--",
                        proposal_id or "--", parsed.channel_label if parsed else "--",
                        beamsize or "--"),

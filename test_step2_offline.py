@@ -44,6 +44,7 @@ from recorder import (
     PV_USER_ID,
     AnisRecorder,
 )
+from server import normalize_audit_message
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 GONGKUANG = "I4II1,-0.11KW,FC:0cm,0W;TF:0cm;M:On"
@@ -128,6 +129,23 @@ class ParserTest(unittest.TestCase):
         self.assertFalse(parse_gongkuang("").ok)
         self.assertFalse(parse_gongkuang("garbage").ok)
         self.assertIsNone(parse_gongkuang("garbage").code)
+
+
+class AuditMessageNormalizationTest(unittest.TestCase):
+    def test_legacy_messages_are_normalized(self):
+        cases = {
+            "屏蔽门开启：散射室进入换样状态，实验描述 1211":
+                "屏蔽门开启：散射室进入换样状态",
+            "屏蔽门关闭：闭锁复位，进入待出束状态，实验描述 1211":
+                "屏蔽门关闭：闭锁复位，进入待出束状态",
+            "Run #2274 已归档：时长 153569.3 s，A/B/C 冻结注量 7327.39 / 4164.2 / 2642.665，判定为「调试/未启流控」":
+                "Run #2274 已归档：束流时长 153569.3 s，注量(Total / ≥1MeV / ≥10MeV)：7327.39 / 4164.2 / 2642.665 (10^9 n/cm²)，判定为「调试/未启流控」",
+            "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10，A/B/C 注量待 t1 冻结":
+                "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10，Total / ≥1MeV / ≥10MeV 注量待 t1 冻结",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_audit_message(raw), expected)
 
 
 class DatabaseTest(unittest.TestCase):

@@ -173,8 +173,37 @@ def filter_audit_logs(rows: list[dict]) -> list[dict]:
     return [row for row in rows if not is_audit_noise(row)]
 
 
+def normalize_audit_message(message) -> str:
+    """兼容历史日志旧文案，统一为当前展示与导出规范。"""
+    text = str(message or "").strip()
+    if not text:
+        return ""
+    # 屏蔽门日志历史上会追加“，实验描述 xxx”，展示时统一去掉。
+    text = re.sub(
+        r"^(屏蔽门(?:开启|关闭)[：:].*?)，\s*实验描述[^\n]*$",
+        r"\1",
+        text,
+    )
+    # 旧归档日志使用 A/B/C 内部代号，统一换成标准物理量表述。
+    text = re.sub(
+        r"A/B/C\s*冻结注量\s*([^，\n]+)",
+        lambda match: "注量(Total / ≥1MeV / ≥10MeV)：%s (10^9 n/cm²)"
+        % match.group(1).strip(),
+        text,
+    )
+    text = re.sub(
+        r"A/B/C\s*注量待\s*t1\s*冻结",
+        "Total / ≥1MeV / ≥10MeV 注量待 t1 冻结",
+        text,
+    )
+    # 归档日志统一使用“束流时长”，与当前 recorder 输出保持一致。
+    text = re.sub(r"已归档：\s*时长\s*", "已归档：束流时长 ", text)
+    return text
+
+
 def audit_log_text(row: dict) -> str:
-    return str(row.get("message") or row.get("event") or row.get("detail") or "--").strip() or "--"
+    text = str(row.get("message") or row.get("event") or row.get("detail") or "--").strip()
+    return normalize_audit_message(text) or "--"
 
 
 def format_audit_log_line(row: dict) -> str:
@@ -686,8 +715,7 @@ def api_logs(
     items = filter_audit_logs(STATE.db.list_logs(limit=limit, category=category))
     for item in items:
         item["time_text"] = ms_to_text(item.get("ts_ms"))
-        if not item.get("message"):
-            item["message"] = audit_log_text(item)
+        item["message"] = audit_log_text(item)
     return {"ok": True, "items": items}
 
 
