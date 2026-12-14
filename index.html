@@ -313,46 +313,17 @@
           </div>
         </div>
 
-        <!-- 第四层：Mode 综合工况实时解码框 -->
-        <div class="bg-slate-950/90 border border-emerald-500/30 rounded-lg p-3.5">
-          <div class="flex items-center justify-between mb-1.5">
-            <span class="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-              <i class="ph ph-funnel text-emerald-400 text-base"></i> Mode 综合工况实时解码 (gongkuang1)
-            </span>
-            <span id="gkStatus" class="px-2 py-0.5 rounded text-xs font-mono bg-slate-800 text-slate-300">等待数据</span>
-          </div>
-          <div id="gkRaw" class="text-xs font-mono text-slate-400 truncate mb-2.5">Mode: --</div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
-            <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
-              <div class="text-xs text-slate-400">孔道组合</div>
-              <div id="gkChannels" class="text-sm text-emerald-400 font-bold mt-1 truncate">--</div>
-            </div>
-            <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
-              <div class="text-xs text-slate-400">通量/钨块 FC</div>
-              <div id="gkFc" class="text-sm text-orange-300 font-bold mt-1 truncate">--</div>
-            </div>
-            <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
-              <div class="text-xs text-slate-400">滤片 TF</div>
-              <div id="gkTf" class="text-sm text-sky-300 font-bold mt-1 truncate">--</div>
-            </div>
-            <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
-              <div class="text-xs text-slate-400">磁铁/功率</div>
-              <div id="gkMagnetPower" class="text-sm text-amber-300 font-bold mt-1 truncate">--</div>
-            </div>
-          </div>
-        </div>
-
       </section>
 
-      <!-- ================= 右侧 5 列：实验课题信息与双角色值班人员配置 ================= -->
+      <!-- ================= 右侧 5 列：实验课题信息与综合工况监控 ================= -->
       <section class="lg:col-span-5 bg-[#0e1626] border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3.5">
         <div class="space-y-3.5">
           <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <div class="flex items-center gap-2">
               <i class="ph ph-sliders text-sky-400 text-xl"></i>
-              <h2 class="font-bold text-base text-white">实验课题与值班人员配置</h2>
+              <h2 class="font-bold text-base text-white">实验课题与综合工况监控</h2>
             </div>
-            <span class="px-2.5 py-0.5 rounded text-xs bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono">流控只读 · 人员本地存库</span>
+            <span class="px-2.5 py-0.5 rounded text-xs bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono">流控只读 · 工况实时解码</span>
           </div>
 
           <div class="grid grid-cols-2 gap-3.5">
@@ -410,48 +381,39 @@
               <div id="cfgBeamsize" class="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-sm text-emerald-300 font-mono font-bold truncate">--</div>
             </div>
           </div>
+
+          <!-- 综合工况实时解码（DOM id 保持原样，实时轮询直接复用） -->
+          <div class="bg-slate-950/90 border border-emerald-500/30 rounded-lg p-3.5">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                <i class="ph ph-funnel text-emerald-400 text-base"></i> Mode 综合工况实时解码 (gongkuang1)
+              </span>
+              <span id="gkStatus" class="px-2 py-0.5 rounded text-xs font-mono bg-slate-800 text-slate-300">等待数据</span>
+            </div>
+            <div id="gkRaw" class="text-xs font-mono text-slate-400 truncate mb-2.5">Mode: --</div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+              <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
+                <div class="text-xs text-slate-400">孔道组合</div>
+                <div id="gkChannels" class="text-sm text-emerald-400 font-bold mt-1 truncate">--</div>
+              </div>
+              <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
+                <div class="text-xs text-slate-400">通量/钨块 FC</div>
+                <div id="gkFc" class="text-sm text-orange-300 font-bold mt-1 truncate">--</div>
+              </div>
+              <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
+                <div class="text-xs text-slate-400">滤片 TF</div>
+                <div id="gkTf" class="text-sm text-sky-300 font-bold mt-1 truncate">--</div>
+              </div>
+              <div class="bg-slate-900/90 border border-slate-800 rounded p-2.5">
+                <div class="text-xs text-slate-400">磁铁/功率</div>
+                <div id="gkMagnetPower" class="text-sm text-amber-300 font-bold mt-1 truncate">--</div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- 值班人员双角色多选 + 新增人员（仅存本地 SQLite 与浏览器缓存，绝不写 PV） -->
-        <div id="staffConfigPanel" class="pt-3 border-t border-slate-800 space-y-3">
-          <!-- 1. 实验负责人 -->
-          <div class="bg-slate-950/80 border border-slate-800 rounded-lg p-3.5">
-            <div class="flex items-center justify-between gap-2 mb-2.5">
-              <span class="text-sm text-slate-200 font-semibold flex items-center gap-1.5">
-                <i class="ph ph-user-check text-sky-400 text-base"></i>
-                <span>实验负责人 <span class="text-xs text-slate-400 font-normal">(可多选)</span></span>
-              </span>
-              <div class="flex items-center gap-1.5">
-                <input type="text" id="newLeaderInput" onkeydown="if(event.key==='Enter') addStaff('leader')" placeholder="新增姓名…" class="staff-edit-control w-28 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none">
-                <button type="button" id="addLeaderBtn" onclick="addStaff('leader')" class="staff-edit-control px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-medium transition-all">+ 添加</button>
-              </div>
-            </div>
-            <div id="leaderTagGroup" class="flex flex-wrap gap-2">
-              <!-- JS 渲染多选芯片 -->
-            </div>
-          </div>
-
-          <!-- 2. 实验参与人 -->
-          <div class="bg-slate-950/80 border border-slate-800 rounded-lg p-3.5">
-            <div class="flex items-center justify-between gap-2 mb-2.5">
-              <span class="text-sm text-slate-200 font-semibold flex items-center gap-1.5">
-                <i class="ph ph-users text-emerald-400 text-base"></i>
-                <span>实验参与人 <span class="text-xs text-slate-400 font-normal">(可多选)</span></span>
-              </span>
-              <div class="flex items-center gap-1.5">
-                <input type="text" id="newParticipantInput" onkeydown="if(event.key==='Enter') addStaff('participant')" placeholder="新增姓名…" class="staff-edit-control w-28 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-emerald-500 focus:outline-none">
-                <button type="button" id="addParticipantBtn" onclick="addStaff('participant')" class="staff-edit-control px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-medium transition-all">+ 添加</button>
-              </div>
-            </div>
-            <div id="participantTagGroup" class="flex flex-wrap gap-2">
-              <!-- JS 渲染多选芯片 -->
-            </div>
-          </div>
-
-          <div class="flex items-center justify-between text-xs text-slate-300 px-0.5 pt-0.5">
-            <span id="staffSummaryText" class="truncate max-w-[70%] text-slate-300 font-medium">负责人: -- | 参与人: --</span>
-            <span>换样感知: <span id="doorSenseBadge" class="text-emerald-400 font-mono font-semibold">--</span></span>
-          </div>
+        <div class="flex items-center gap-2 text-xs text-slate-300">
+          换样感知: <span id="doorSenseBadge" class="text-emerald-400 font-mono font-semibold">--</span>
         </div>
       </section>
 
@@ -1350,9 +1312,11 @@
     function renderStaffSelectors() {
       const leaderBox = $('leaderTagGroup');
       const partBox = $('participantTagGroup');
+      const summaryBox = $('staffSummaryText');
+      if (!leaderBox && !partBox && !summaryBox) return;
       const readonly = !isPrivileged();
 
-      leaderBox.innerHTML = staffState.leaderOptions.map((name) => {
+      if (leaderBox) leaderBox.innerHTML = staffState.leaderOptions.map((name) => {
         const active = staffState.selectedLeaders.includes(name);
         return `
           <button type="button" onclick="toggleStaff('leader', '${escapeAttr(name)}')"
@@ -1368,7 +1332,7 @@
         `;
       }).join('');
 
-      partBox.innerHTML = staffState.participantOptions.map((name) => {
+      if (partBox) partBox.innerHTML = staffState.participantOptions.map((name) => {
         const active = staffState.selectedParticipants.includes(name);
         return `
           <button type="button" onclick="toggleStaff('participant', '${escapeAttr(name)}')"
@@ -1385,8 +1349,10 @@
       }).join('');
 
       const summary = getFormattedOperatorString();
-      $('staffSummaryText').innerText = summary;
-      $('staffSummaryText').title = summary;
+      if (summaryBox) {
+        summaryBox.innerText = summary;
+        summaryBox.title = summary;
+      }
     }
 
     function toggleStaff(role, name) {
@@ -1414,6 +1380,10 @@
         return;
       }
       const input = role === 'leader' ? $('newLeaderInput') : $('newParticipantInput');
+      if (!input) {
+        showToast('人员配置面板已移除，无法新增人员');
+        return;
+      }
       const name = (input.value || '').trim();
       if (!name) {
         showToast('请输入要添加的人员姓名');
@@ -1457,8 +1427,10 @@
         $('stateBadge').className = "px-2.5 py-1 rounded text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center gap-1.5";
         $('stateBadge').innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span> 【后端未连接】实时 PV 监控中断';
         $('bannerSummary').innerText = (reason || "无法访问 /api/state") + "，请检查 8011 服务；恢复后自动重连。";
-        $('doorSenseBadge').innerText = "后端未连接";
-        $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        if ($('doorSenseBadge')) {
+          $('doorSenseBadge').innerText = "后端未连接";
+          $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        }
       }
     }
 
@@ -1504,8 +1476,10 @@
         badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span> 【状态 1：散射室开门换样中】中子开关硬件闭锁';
         panel.classList.remove('armed-glow', 'running-glow');
         panel.classList.add('door-glow');
-        $('doorSenseBadge').innerText = "开门换样中";
-        $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        if ($('doorSenseBadge')) {
+          $('doorSenseBadge').innerText = "开门换样中";
+          $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        }
         if (sideTag) {
           sideTag.innerText = "换样中";
           sideTag.className = "text-rose-400 font-semibold";
@@ -1515,8 +1489,10 @@
         badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span> 【状态 3：中子开关已开启 RUNNING】束流辐照进行中';
         panel.classList.remove('armed-glow', 'door-glow');
         panel.classList.add('running-glow');
-        $('doorSenseBadge').innerText = "门闭锁已核验 · 出束中";
-        $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        if ($('doorSenseBadge')) {
+          $('doorSenseBadge').innerText = "门闭锁已核验 · 出束中";
+          $('doorSenseBadge').className = "text-rose-400 font-mono font-semibold";
+        }
         if (sideTag) {
           sideTag.innerText = "出束中";
           sideTag.className = "text-rose-400 font-semibold";
@@ -1526,8 +1502,10 @@
         badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> 【状态 2：闭锁待命 ARMED】等待开启中子开关';
         panel.classList.remove('running-glow', 'door-glow');
         panel.classList.add('armed-glow');
-        $('doorSenseBadge').innerText = doorOpen ? "屏蔽门开启" : "门闭锁已核验";
-        $('doorSenseBadge').className = doorOpen ? "text-rose-400 font-mono font-semibold" : "text-emerald-400 font-mono font-semibold";
+        if ($('doorSenseBadge')) {
+          $('doorSenseBadge').innerText = doorOpen ? "屏蔽门开启" : "门闭锁已核验";
+          $('doorSenseBadge').className = doorOpen ? "text-rose-400 font-mono font-semibold" : "text-emerald-400 font-mono font-semibold";
+        }
         if (sideTag) {
           sideTag.innerText = "闭锁待命";
           sideTag.className = "text-amber-300 font-semibold";
