@@ -180,13 +180,10 @@ def audit_log_text(row: dict) -> str:
 def format_audit_log_line(row: dict) -> str:
     category = str(row.get("category") or "CONFIG").upper()
     text = audit_log_text(row)
-    run_id = row.get("run_id")
-    run_tag = " [Run#%s]" % run_id if run_id is not None else ""
-    return "[%s] [%s] %s%s" % (
+    return "[%s] [%s] %s" % (
         ms_to_text(row.get("ts_ms")) or "--",
         category,
         text,
-        run_tag,
     )
 
 

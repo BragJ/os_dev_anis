@@ -2373,12 +2373,11 @@
           const key = getLogStyleKey(row);
           const cat = (row.category || "CONFIG").toUpperCase();
           const text = row.message || row.event || "--";
-          const runTag = row.run_id != null ? ` <span class="text-[11px] text-slate-400">[Run#${row.run_id}]</span>` : '';
           return `
             <div class="flex items-start gap-2.5 leading-relaxed hover:bg-slate-900/60 px-2 py-0.5 rounded ${idx === 0 ? 'bg-slate-900/50 border-l-2 border-sky-400' : ''}">
               <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(formatLogTime(row))}]</span>
               <span class="px-1.5 py-0 rounded text-[11px] border shrink-0 ${LOG_BADGE_STYLES[key]}">${escapeHtml(cat)}</span>
-              <span class="${LOG_TEXT_COLORS[key]} break-all">${escapeHtml(text)}${runTag}</span>
+              <span class="${LOG_TEXT_COLORS[key]} break-all">${escapeHtml(text)}</span>
             </div>
           `;
         }).join('');
