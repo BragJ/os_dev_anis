@@ -910,6 +910,8 @@
     let activeMainTab = "monitor";
     let runFilter = "";
     let logFilter = "";
+    let logRenderSignature = null;
+    let logResetToTop = false;
     let liveState = null;
     let lastLiveDoor = null;
     let pollsInFlight = false;
@@ -2195,7 +2197,8 @@
       const resp = await fetch(url, { cache: 'no-store' });
       if (!resp.ok) return;
       const data = await resp.json();
-      renderLogRows(data.items || []);
+      renderLogRows(data.items || [], { force: logResetToTop });
+      logResetToTop = false;
     }
 
     function renderRunRows(items) {
@@ -2316,28 +2319,60 @@
       return formatDate(parsed) || text.replace(/\.\d+$/, '');
     }
 
-    function renderLogRows(items) {
+    function buildLogRenderSignature(visibleItems) {
+      const first = visibleItems[0];
+      const last = visibleItems[visibleItems.length - 1];
+      return [
+        logFilter,
+        visibleItems.length,
+        first ? (first.id ?? '') + '@' + (first.ts_ms ?? first.time_text ?? '') : '',
+        last ? (last.id ?? '') + '@' + (last.ts_ms ?? last.time_text ?? '') : ''
+      ].join('|') + '#' + visibleItems.map((row) => [
+        row.id ?? '',
+        row.ts_ms ?? row.time_text ?? '',
+        row.category ?? '',
+        row.event ?? '',
+        row.message ?? '',
+        row.run_id ?? ''
+      ].join('~')).join('||');
+    }
+
+    function renderLogRows(items, options = {}) {
       const container = $('auditLogContainer');
       const visibleItems = items.filter((row) => !isAuditNoise(row));
+      const signature = buildLogRenderSignature(visibleItems);
       $('logCount').innerText = visibleItems.length;
+      if (!options.force && signature === logRenderSignature) return;
+      logRenderSignature = signature;
+
+      const prevScrollTop = container.scrollTop;
+      const prevScrollHeight = container.scrollHeight;
+      const atTop = prevScrollTop <= 5;
       if (!visibleItems.length) {
         container.innerHTML = '<div class="text-slate-400 px-2 py-1">暂无事件，等待屏蔽门 / 中子开关边沿…</div>';
-        return;
+      } else {
+        container.innerHTML = visibleItems.map((row, idx) => {
+          const key = getLogStyleKey(row);
+          const cat = (row.category || "CONFIG").toUpperCase();
+          const text = row.message || row.event || "--";
+          const runTag = row.run_id != null ? ` <span class="text-[11px] text-slate-400">[Run#${row.run_id}]</span>` : '';
+          return `
+            <div class="flex items-start gap-2.5 leading-relaxed hover:bg-slate-900/60 px-2 py-0.5 rounded ${idx === 0 ? 'bg-slate-900/50 border-l-2 border-sky-400' : ''}">
+              <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(formatLogTime(row))}]</span>
+              <span class="px-1.5 py-0 rounded text-[11px] border shrink-0 ${LOG_BADGE_STYLES[key]}">${escapeHtml(cat)}</span>
+              <span class="${LOG_TEXT_COLORS[key]} break-all">${escapeHtml(text)}${runTag}</span>
+            </div>
+          `;
+        }).join('');
       }
-      container.innerHTML = visibleItems.map((row, idx) => {
-        const key = getLogStyleKey(row);
-        const cat = (row.category || "CONFIG").toUpperCase();
-        const text = row.message || row.event || "--";
-        const runTag = row.run_id != null ? ` <span class="text-[11px] text-slate-400">[Run#${row.run_id}]</span>` : '';
-        return `
-          <div class="flex items-start gap-2.5 leading-relaxed hover:bg-slate-900/60 px-2 py-0.5 rounded ${idx === 0 ? 'bg-slate-900/50 border-l-2 border-sky-400' : ''}">
-            <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(formatLogTime(row))}]</span>
-            <span class="px-1.5 py-0 rounded text-[11px] border shrink-0 ${LOG_BADGE_STYLES[key]}">${escapeHtml(cat)}</span>
-            <span class="${LOG_TEXT_COLORS[key]} break-all">${escapeHtml(text)}${runTag}</span>
-          </div>
-        `;
-      }).join('');
-      container.scrollTop = 0;
+
+      if (options.force || atTop) {
+        container.scrollTop = 0;
+      } else {
+        const newScrollHeight = container.scrollHeight;
+        const scrollDelta = newScrollHeight - prevScrollHeight;
+        container.scrollTop = Math.max(0, prevScrollTop + Math.max(0, scrollDelta));
+      }
     }
 
     function setRunFilter(btn) {
@@ -2354,6 +2389,7 @@
 
     function onLogCategoryChange(select) {
       logFilter = select.value || '';
+      logResetToTop = true;
       if (MODE === 'live') loadLogs();
     }
 
