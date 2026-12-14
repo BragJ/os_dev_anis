@@ -251,12 +251,15 @@ class RecorderTest(unittest.TestCase):
         self.clock.advance(2600)
         t1_ms = self.clock.now_ms
         self.factory.fire(PV_TOTAL_A, 150.0)
+        self.factory.fire(PV_BEAMTIME, 3723.125)
         self.factory.fire(PV_RUN_NO, 2276)
         self._fire_and_wait(PV_SHUTTER_OFF, 1)
         run = self.db.latest_run()
         self.assertEqual(run["status"], STATUS_FORMAL)
         self.assertEqual(run["t1_ms"], t1_ms)
-        self.assertAlmostEqual(run["duration_s"], 2.6)
+        # duration_s 只冻结 t1 时刻的 SOFT:beamtime 原值，不做任何时间差计算。
+        self.assertAlmostEqual(run["duration_s"], 3723.125)
+        self.assertAlmostEqual(run["soft_beamtime"], 3723.125)
         # 注量增量与冻结值同源：t0 不记底数，t1 的 150.0 即本 Run 增量。
         self.assertAlmostEqual(run["fluence_delta_a"], 150.0)
         self.assertAlmostEqual(run["fluence_a"], 150.0)
@@ -301,10 +304,21 @@ class RecorderTest(unittest.TestCase):
         self._fire_and_wait(PV_SHUTTER_ON, 0)
 
         self.clock.advance(1000)
+        self.factory.fire(PV_BEAMTIME, 18.75)
         self._fire_and_wait(PV_SHUTTER_OFF, 1)
         run = self.db.latest_run()
         self.assertEqual(run["status"], "调试/未启流控")
-        self.assertAlmostEqual(run["duration_s"], 1.0)
+        self.assertAlmostEqual(run["duration_s"], 18.75)
+
+    def test_none_beamtime_is_frozen_as_null_duration(self):
+        self.assertTrue(self.recorder.start())
+        self._fire_and_wait(PV_SHUTTER_ON, 1)
+        self._fire_and_wait(PV_SHUTTER_ON, 0)
+        self.factory.values[PV_BEAMTIME] = None
+        self._fire_and_wait(PV_SHUTTER_OFF, 1)
+        run = self.db.latest_run()
+        self.assertEqual(run["status"], "调试/未启流控")
+        self.assertIsNone(run["duration_s"])
 
     def test_continuous_pv_and_power_jitter_do_not_log(self):
         """连续模拟量与工况功率小数波动绝不写入 audit_logs。"""

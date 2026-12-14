@@ -2123,6 +2123,49 @@
       return String(text == null ? '' : text).replace(/['"\\]/g, '\\$&');
     }
 
+    function parseAnisTimestamp(rawTs) {
+      if (rawTs == null) return null;
+      if (typeof rawTs === 'string') {
+        const text = rawTs.trim();
+        if (!text || text === '--') return null;
+        const match = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?/);
+        if (match) {
+          return {
+            year: match[1],
+            month: match[2],
+            day: match[3],
+            hour: match[4] || '00',
+            minute: match[5] || '00',
+            second: match[6] || '00'
+          };
+        }
+        if (/^\d+(?:\.\d+)?$/.test(text)) return parseAnisTimestamp(Number(text));
+        return null;
+      }
+      const ms = Number(rawTs);
+      if (!Number.isFinite(ms)) return null;
+      const d = new Date(ms);
+      if (Number.isNaN(d.getTime())) return null;
+      return {
+        year: String(d.getFullYear()),
+        month: String(d.getMonth() + 1).padStart(2, '0'),
+        day: String(d.getDate()).padStart(2, '0'),
+        hour: String(d.getHours()).padStart(2, '0'),
+        minute: String(d.getMinutes()).padStart(2, '0'),
+        second: String(d.getSeconds()).padStart(2, '0')
+      };
+    }
+
+    function formatTableTimeMdHms(rawTs) {
+      const parts = parseAnisTimestamp(rawTs);
+      return parts ? `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}` : '--';
+    }
+
+    function formatExportTimeFull(rawTs) {
+      const parts = parseAnisTimestamp(rawTs);
+      return parts ? `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}` : '';
+    }
+
     function msToTime(ms) {
       if (ms == null) return '--';
       const d = new Date(Number(ms));
@@ -2131,6 +2174,12 @@
 
     function fmt3(v) {
       return v != null && v !== '' ? Number(v).toFixed(3) : '--';
+    }
+
+    function fmtFrozenFluence(t1Ms, value) {
+      if (t1Ms == null || value == null || value === '') return '--';
+      const num = Number(value);
+      return Number.isFinite(num) ? num.toFixed(3) : '--';
     }
 
     async function loadRuns() {
@@ -2178,23 +2227,14 @@
             <div class="text-xs text-slate-200 whitespace-nowrap">FC ${escapeHtml(r.fc || '--')} · TF ${escapeHtml(r.tf || '--')}</div>
             <div class="text-[11px] text-slate-400 whitespace-nowrap">磁铁 ${escapeHtml(r.magnet || '--')} · ${r.power_kw != null ? Number(r.power_kw).toFixed(1) + ' kW' : '--'}</div>
           </td>
-          <td class="py-2.5 px-2.5 text-amber-300/90 whitespace-nowrap">${msToTime(r.door_open_ms)}</td>
-          <td class="py-2.5 px-2.5 text-amber-300 whitespace-nowrap">${msToTime(r.door_close_ms)}</td>
-          <td class="py-2.5 px-2.5 text-rose-400 whitespace-nowrap">${msToTime(r.t0_ms)}</td>
-          <td class="py-2.5 px-2.5 text-emerald-400 whitespace-nowrap">${msToTime(r.t1_ms)}</td>
+          <td class="py-2.5 px-2.5 text-amber-300/90 whitespace-nowrap">${formatTableTimeMdHms(r.door_open_ms)}</td>
+          <td class="py-2.5 px-2.5 text-amber-300 whitespace-nowrap">${formatTableTimeMdHms(r.door_close_ms)}</td>
+          <td class="py-2.5 px-2.5 text-rose-400 whitespace-nowrap">${formatTableTimeMdHms(r.t0_ms)}</td>
+          <td class="py-2.5 px-2.5 text-emerald-400 whitespace-nowrap">${formatTableTimeMdHms(r.t1_ms)}</td>
           <td class="py-2.5 px-2.5 text-right font-bold">${r.duration_s != null ? Number(r.duration_s).toFixed(1) : '--'}</td>
-          <td class="py-2.5 px-2.5 text-right">
-            <div class="text-emerald-400">${fmt3(r.fluence_a)}</div>
-            <div class="text-[11px] text-cyan-400">Δ ${fmt3(r.fluence_delta_a)}</div>
-          </td>
-          <td class="py-2.5 px-2.5 text-right">
-            <div class="text-emerald-400">${fmt3(r.fluence_b)}</div>
-            <div class="text-[11px] text-cyan-400">Δ ${fmt3(r.fluence_delta_b)}</div>
-          </td>
-          <td class="py-2.5 px-2.5 text-right">
-            <div class="text-emerald-400">${fmt3(r.fluence_c)}</div>
-            <div class="text-[11px] text-cyan-400">Δ ${fmt3(r.fluence_delta_c)}</div>
-          </td>
+          <td class="py-2.5 px-2.5 text-right text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_a)}</td>
+          <td class="py-2.5 px-2.5 text-right text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_b)}</td>
+          <td class="py-2.5 px-2.5 text-right text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_c)}</td>
           <td class="py-2.5 px-2.5">
             <span class="px-2 py-0.5 rounded text-[11px] font-sans font-semibold whitespace-nowrap ${isDebug ? 'bg-slate-800 text-slate-400' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}">
               ${escapeHtml(r.classification || r.status || '--')}

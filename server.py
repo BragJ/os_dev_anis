@@ -11,6 +11,7 @@ import argparse
 import csv
 import io
 import os
+import re
 import secrets
 import socket
 import sys
@@ -145,6 +146,34 @@ def ms_to_text(value) -> str:
         return stamp.strftime("%Y-%m-%d %H:%M:%S")
     except (TypeError, ValueError, OSError):
         return str(value)
+
+
+def format_export_time_full(value) -> str:
+    if value in (None, ""):
+        return ""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text or text == "--":
+            return ""
+        match = re.match(
+            r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?",
+            text,
+        )
+        if match:
+            year, month, day, hour, minute, second = match.groups()
+            return "%s-%s-%s %s:%s:%s" % (
+                year,
+                month,
+                day,
+                hour or "00",
+                minute or "00",
+                second or "00",
+            )
+        if text.isdigit():
+            value = int(text)
+        else:
+            return text
+    return ms_to_text(value)
 
 
 def port_is_free(host: str, port: int) -> bool:
@@ -786,7 +815,9 @@ def api_export_csv(category: str | None = Query(default=None)):
             values = []
             for key, _ in CSV_COLUMNS:
                 value = row.get(key)
-                if key.endswith("_ms"):
+                if key in ("door_open_ms", "door_close_ms", "t0_ms", "t1_ms"):
+                    value = format_export_time_full(value)
+                elif key.endswith("_ms"):
                     value = ms_to_text(value)
                 elif key == "confirmed":
                     value = "是" if value else "否"

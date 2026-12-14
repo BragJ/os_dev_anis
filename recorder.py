@@ -227,13 +227,11 @@ class AnisRecorder:
         pv_factory=None,
         clock_ms=None,
         delayed_read_s: float = 0.45,
-        min_duration_s: float = 2.5,
         connect_timeout: float = 10.0,
     ):
         self.db = db
         self._clock_ms = clock_ms or (lambda: time.time_ns() // 1_000_000)
         self._delayed_read_s = float(delayed_read_s)
-        self._min_duration_s = float(min_duration_s)
         self._connect_timeout = float(connect_timeout)
         if pv_factory is None:
             def pv_factory(name):
@@ -847,7 +845,7 @@ class AnisRecorder:
             self._take_snapshot(t0_ms)
         snapshot: RunSnapshot | None = active.get("snapshot")
         run_no_t1 = _as_float(self._read(PV_RUN_NO))
-        duration_s = (ts_ms - t0_ms) / 1000.0
+        duration_s = _as_float(self._read(PV_BEAMTIME))
         run_no_t0 = snapshot.run_no if snapshot else None
 
         # 关闭瞬间立即冻结三档积分注量（现场每个 Run 从 0 累积，无需减去 t0 底数）。
@@ -862,7 +860,7 @@ class AnisRecorder:
             and run_no_t1 is not None
             and run_no_t1 > run_no_t0
         )
-        if duration_s < self._min_duration_s or not incremented:
+        if not incremented:
             classification = STATUS_DEBUG
         else:
             classification = STATUS_FORMAL
@@ -895,7 +893,7 @@ class AnisRecorder:
             fluence_delta_c=frozen["c"],
             soft_runendtime=_as_text_value(self._read(PV_RUN_END)),
             soft_runtime=_as_float(self._read(PV_RUNTIME)),
-            soft_beamtime=_as_float(self._read(PV_BEAMTIME)),
+            soft_beamtime=duration_s,
         )
         self.db.log_event(
             "归档",
@@ -903,8 +901,9 @@ class AnisRecorder:
             pv=PV_SHUTTER_OFF,
             value=classification,
             category="SHUTTER",
-            message="Run #%s 已归档：时长 %.1f s，A/B/C 冻结注量 %s / %s / %s，判定为「%s」"
-                    % ("--" if run_no_t0 is None else int(run_no_t0), duration_s,
+            message="Run #%s 已归档：时长 %s s，A/B/C 冻结注量 %s / %s / %s，判定为「%s」"
+                    % ("--" if run_no_t0 is None else int(run_no_t0),
+                       "--" if duration_s is None else "%.1f" % duration_s,
                        "--" if frozen["a"] is None else round(frozen["a"], 3),
                        "--" if frozen["b"] is None else round(frozen["b"], 3),
                        "--" if frozen["c"] is None else round(frozen["c"], 3),
