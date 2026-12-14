@@ -265,7 +265,18 @@ class RecorderTest(unittest.TestCase):
         self.assertAlmostEqual(run["fluence_a"], 150.0)
         self.assertEqual(run["user_id"], "user-001")
 
-        events = {row["event"] for row in self.db.list_audit_logs(limit=100)}
+        logs = self.db.list_audit_logs(limit=100)
+        door_msgs = [row["message"] for row in logs if row["event"] in ("屏蔽门开启", "屏蔽门关闭")]
+        self.assertIn("屏蔽门开启：散射室进入换样状态", door_msgs)
+        self.assertIn("屏蔽门关闭：闭锁复位，进入待出束状态", door_msgs)
+        self.assertFalse(any("实验描述" in msg for msg in door_msgs))
+
+        archive_log = next(row for row in logs if row["event"] == "归档")
+        self.assertIn("注量(Total / ≥1MeV / ≥10MeV)：150.000 / 50.000 / 25.000", archive_log["message"])
+        self.assertNotIn("A/B/C", archive_log["message"])
+        self.assertIn("Run #2275", archive_log["message"])
+
+        events = {row["event"] for row in logs}
         for expected in (
             "屏蔽门开启",
             "屏蔽门关闭",
@@ -277,6 +288,27 @@ class RecorderTest(unittest.TestCase):
         ):
             self.assertIn(expected, events)
         self.assertNotIn("系统启动", events)
+
+    def test_zero_fluence_is_reported_as_dash_not_zero(self):
+        self.assertTrue(self.recorder.start())
+        self._fire_and_wait(PV_DOOR, 0)
+        self._fire_and_wait(PV_DOOR, 1)
+        self.factory.fire(PV_RUN_NO, 2280)
+        self._fire_and_wait(PV_SHUTTER_ON, 1)
+        self._fire_and_wait(PV_SHUTTER_ON, 0)
+        for pv in (PV_TOTAL_A, PV_TOTAL_B, PV_TOTAL_C):
+            self.factory.fire(pv, 0.0)
+        self.factory.fire(PV_BEAMTIME, 12.5)
+        self.factory.fire(PV_RUN_NO, 2281)
+        self._fire_and_wait(PV_SHUTTER_OFF, 1)
+        run = self.db.latest_run()
+        for key in ("fluence_a", "fluence_b", "fluence_c"):
+            self.assertIsNone(run[key])
+        archive_log = next(
+            row for row in self.db.list_audit_logs(limit=100) if row["event"] == "归档"
+        )
+        self.assertIn("注量(Total / ≥1MeV / ≥10MeV)：-- / -- / --", archive_log["message"])
+        self.assertNotIn("0.000 / 0.000 / 0.000", archive_log["message"])
 
     def test_short_run_without_run_no_increment_is_debug(self):
         self.assertTrue(self.recorder.start())

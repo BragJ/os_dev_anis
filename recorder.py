@@ -119,6 +119,16 @@ def _as_float(value) -> float | None:
         return None
 
 
+def _as_positive_fluence(value) -> float | None:
+    """归档注量只接受有限非零值；0.0 与读取失败统一视为无有效注量。"""
+    number = _as_float(value)
+    if number is None:
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number if number != 0.0 else None
+
+
 def _text(value) -> str | None:
     if value is None:
         return None
@@ -695,7 +705,7 @@ class AnisRecorder:
                 pv=PV_DOOR,
                 value="1 -> 0",
                 category="DOOR",
-                message="屏蔽门开启：散射室进入换样状态，实验描述 %s" % (sample_no or "--"),
+                message="屏蔽门开启：散射室进入换样状态",
                 run_id=run_id,
             )
         elif previous == 0 and current == 1:
@@ -708,7 +718,7 @@ class AnisRecorder:
                 pv=PV_DOOR,
                 value="0 -> 1",
                 category="DOOR",
-                message="屏蔽门关闭：闭锁复位，进入待出束状态，实验描述 %s" % (sample_no or "--"),
+                message="屏蔽门关闭：闭锁复位，进入待出束状态",
                 run_id=run_id,
             )
 
@@ -848,11 +858,11 @@ class AnisRecorder:
         duration_s = _as_float(self._read(PV_BEAMTIME))
         run_no_t0 = snapshot.run_no if snapshot else None
 
-        # 关闭瞬间立即冻结三档积分注量（现场每个 Run 从 0 累积，无需减去 t0 底数）。
+        # 关闭瞬间读取三档积分注量；0.0 / 读取失败视为无有效注量，台账与日志统一显示为 None。
         frozen = {
-            "a": _as_float(self._read(PV_TOTAL_A)),
-            "b": _as_float(self._read(PV_TOTAL_B)),
-            "c": _as_float(self._read(PV_TOTAL_C)),
+            "a": _as_positive_fluence(self._read(PV_TOTAL_A)),
+            "b": _as_positive_fluence(self._read(PV_TOTAL_B)),
+            "c": _as_positive_fluence(self._read(PV_TOTAL_C)),
         }
 
         incremented = (
@@ -901,12 +911,12 @@ class AnisRecorder:
             pv=PV_SHUTTER_OFF,
             value=classification,
             category="SHUTTER",
-            message="Run #%s 已归档：时长 %s s，A/B/C 冻结注量 %s / %s / %s，判定为「%s」"
+            message="Run #%s 已归档：束流时长 %s s，注量(Total / ≥1MeV / ≥10MeV)：%s / %s / %s (10^9 n/cm²)，判定为「%s」"
                     % ("--" if run_no_t0 is None else int(run_no_t0),
                        "--" if duration_s is None else "%.1f" % duration_s,
-                       "--" if frozen["a"] is None else round(frozen["a"], 3),
-                       "--" if frozen["b"] is None else round(frozen["b"], 3),
-                       "--" if frozen["c"] is None else round(frozen["c"], 3),
+                       "--" if frozen["a"] is None else "%.3f" % frozen["a"],
+                       "--" if frozen["b"] is None else "%.3f" % frozen["b"],
+                       "--" if frozen["c"] is None else "%.3f" % frozen["c"],
                        classification),
             run_id=run_id,
         )
