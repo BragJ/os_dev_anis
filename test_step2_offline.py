@@ -45,7 +45,12 @@ from recorder import (
     PV_USER_ID,
     AnisRecorder,
 )
-from server import normalize_audit_message
+from server import (
+    export_filename_suffix,
+    format_range_label,
+    normalize_audit_message,
+    parse_beijing_time_ms,
+)
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 GONGKUANG = "I4II1,-0.11KW,FC:0cm,0W;TF:0cm;M:On"
@@ -210,6 +215,67 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual(legacy["status"], STATUS_RUN_END)
         self.assertEqual(legacy["classification"], STATUS_RUN_END)
         self.assertTrue(legacy["is_debug"])
+
+    def test_time_range_filters_for_runs_and_logs(self):
+        db = AnisDB(":memory:")
+        start_ms = parse_beijing_time_ms("2026-12-14 08:00:00")
+        end_ms = parse_beijing_time_ms("2026-12-14 20:00:00", end_of_day=True)
+        self.assertIsNotNone(start_ms)
+        self.assertIsNotNone(end_ms)
+
+        assert start_ms is not None and end_ms is not None
+        db.mark_door_open(start_ms - 1000, "B04")
+        db.mark_door_closed(start_ms - 500, "B04")
+        db.lock_run_snapshot(start_ms, {"run_no": 2280, "gongkuang_raw": GONGKUANG})
+        db.finalize_run(1, start_ms + 1000, 12.0, "正式实验")
+
+        db.mark_door_open(end_ms + 1000, "B04")
+        db.mark_door_closed(end_ms + 1500, "B04")
+        db.lock_run_snapshot(end_ms + 2000, {"run_no": 2281, "gongkuang_raw": GONGKUANG})
+
+        db.log_event("区间内事件", ts_ms=start_ms)
+        db.log_event("区间外事件", ts_ms=start_ms - 1)
+        db.log_event("闭区间终点事件", ts_ms=end_ms)
+        db.log_event("结束时间之后事件", ts_ms=end_ms + 1)
+
+        runs = db.list_runs(limit=100, start_ms=start_ms, end_ms=end_ms)
+        self.assertEqual([r["run_no"] for r in runs], [2280.0])
+
+        only_start = db.list_runs(limit=100, start_ms=end_ms + 2000)
+        self.assertEqual([r["run_no"] for r in only_start], [2281.0])
+
+        only_end = db.list_runs(limit=100, end_ms=start_ms - 1500)
+        self.assertEqual(only_end, [])
+
+        logs = db.list_logs(limit=100, start_ms=start_ms, end_ms=end_ms)
+        self.assertEqual(
+            [row["event"] for row in logs],
+            ["闭区间终点事件", "区间内事件"],
+        )
+        self.assertEqual(
+            [row["event"] for row in db.list_logs(limit=100, start_ms=end_ms + 1)],
+            ["结束时间之后事件"],
+        )
+        self.assertEqual(
+            [row["event"] for row in db.list_logs(limit=100, end_ms=start_ms - 1)],
+            ["区间外事件"],
+        )
+
+    def test_beijing_time_parsing_and_export_helpers(self):
+        start_ms = parse_beijing_time_ms("2026-12-14T08:10:18")
+        end_ms = parse_beijing_time_ms("2026-12-14", end_of_day=True)
+        assert start_ms is not None and end_ms is not None
+        self.assertEqual(start_ms, 1797207018000)
+        self.assertEqual(end_ms - start_ms, 15 * 3600 * 1000 + 49 * 60 * 1000 + 41 * 1000)
+        self.assertEqual(parse_beijing_time_ms(""), None)
+        self.assertEqual(parse_beijing_time_ms("--"), None)
+        self.assertEqual(format_range_label(None, None), "全部时间")
+        self.assertEqual(format_range_label(start_ms, end_ms), "2026-12-14 08:10:18 ~ 2026-12-14 23:59:59")
+        self.assertEqual(export_filename_suffix(None, None), "")
+        self.assertEqual(
+            export_filename_suffix(start_ms, None),
+            "_20261214081018-any",
+        )
 
 
 class RecorderTest(unittest.TestCase):

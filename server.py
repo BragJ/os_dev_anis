@@ -260,6 +260,66 @@ def format_export_time_full(value) -> str:
     return ms_to_text(value)
 
 
+def parse_beijing_time_ms(value: str | None, *, end_of_day: bool = False) -> int | None:
+    """把北京时间输入解析为毫秒时间戳；支持 datetime-local / ISO / 纯日期。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text == "--":
+        return None
+    if text.isdigit():
+        return int(text)
+    candidate = text.replace("/", "-")
+    match = re.match(
+        r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$",
+        candidate,
+    )
+    if not match:
+        match = re.match(
+            r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$",
+            candidate,
+        )
+    if not match:
+        raise HTTPException(status_code=400, detail="时间格式无效：%s" % text)
+    year, month, day, hour, minute, second = match.groups()
+    try:
+        if hour is None:
+            stamp = datetime(
+                int(year), int(month), int(day),
+                23 if end_of_day else 0, 59 if end_of_day else 0, 59 if end_of_day else 0,
+                tzinfo=BEIJING_TZ,
+            )
+        else:
+            stamp = datetime(
+                int(year), int(month), int(day),
+                int(hour), int(minute), int(second or 0),
+                tzinfo=BEIJING_TZ,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="时间格式无效：%s" % text) from exc
+    return int(stamp.timestamp() * 1000)
+
+
+def format_range_label(start_ms: int | None, end_ms: int | None) -> str:
+    def compact(value: int | None) -> str:
+        if value is None:
+            return "不限"
+        return datetime.fromtimestamp(value / 1000.0, tz=BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    if start_ms is None and end_ms is None:
+        return "全部时间"
+    return "%s ~ %s" % (compact(start_ms), compact(end_ms))
+
+
+def export_filename_suffix(start_ms: int | None, end_ms: int | None) -> str:
+    if start_ms is None and end_ms is None:
+        return ""
+    def part(value: int | None) -> str:
+        if value is None:
+            return "any"
+        return datetime.fromtimestamp(value / 1000.0, tz=BEIJING_TZ).strftime("%Y%m%d%H%M%S")
+    return "_" + part(start_ms) + "-" + part(end_ms)
+
+
 def port_is_free(host: str, port: int) -> bool:
     for family, socktype, proto, _, address in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
         with socket.socket(family, socktype, proto) as sock:
@@ -885,11 +945,26 @@ def api_beam_time_history_export(limit: int = Query(default=5000, ge=1, le=5000)
 
 
 @app.get("/api/export/csv")
-def api_export_csv(category: str | None = Query(default=None)):
+def api_export_csv(
+    category: str | None = Query(default=None),
+    start_time: str | None = Query(default=None),
+    end_time: str | None = Query(default=None),
+):
     os.makedirs(EXPORT_DIR, exist_ok=True)
-    rows = STATE.db.list_runs(limit=100000, category=category)
+    start_ms = parse_beijing_time_ms(start_time)
+    end_ms = parse_beijing_time_ms(end_time, end_of_day=True)
+    if start_ms is not None and end_ms is not None and start_ms > end_ms:
+        raise HTTPException(status_code=400, detail="开始时间不能晚于结束时间")
+    rows = STATE.db.list_runs(
+        limit=100000, category=category, start_ms=start_ms, end_ms=end_ms
+    )
+    now_bj = datetime.now(BEIJING_TZ)
     path = os.path.join(
-        EXPORT_DIR, "anis_runs_%s.csv" % datetime.now().strftime("%Y%m%d_%H%M%S")
+        EXPORT_DIR,
+        "anis_runs_%s%s.csv" % (
+            now_bj.strftime("%Y%m%d_%H%M%S"),
+            export_filename_suffix(start_ms, end_ms),
+        ),
     )
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
@@ -918,14 +993,34 @@ def api_export_csv(category: str | None = Query(default=None)):
 
 
 @app.get("/api/export/log")
-def api_export_log(category: str | None = Query(default=None)):
+def api_export_log(
+    category: str | None = Query(default=None),
+    start_time: str | None = Query(default=None),
+    end_time: str | None = Query(default=None),
+):
     os.makedirs(EXPORT_DIR, exist_ok=True)
-    rows = filter_audit_logs(STATE.db.list_logs(limit=100000, category=category))
+    start_ms = parse_beijing_time_ms(start_time)
+    end_ms = parse_beijing_time_ms(end_time, end_of_day=True)
+    if start_ms is not None and end_ms is not None and start_ms > end_ms:
+        raise HTTPException(status_code=400, detail="开始时间不能晚于结束时间")
+    rows = filter_audit_logs(
+        STATE.db.list_logs(
+            limit=100000, category=category, start_ms=start_ms, end_ms=end_ms
+        )
+    )
     now_bj = datetime.now(BEIJING_TZ)
     path = os.path.join(
-        EXPORT_DIR, "anis_audit_%s.log" % now_bj.strftime("%Y%m%d_%H%M%S")
+        EXPORT_DIR,
+        "anis_audit_%s%s.log" % (
+            now_bj.strftime("%Y%m%d_%H%M%S"),
+            export_filename_suffix(start_ms, end_ms),
+        ),
     )
-    filter_label = ("分类=" + category.strip().upper()) if category and category.strip() else "全部有效实验事件"
+    filter_parts = [
+        ("分类=" + category.strip().upper()) if category and category.strip() else "全部有效实验事件",
+        "时间范围(北京时间)=" + format_range_label(start_ms, end_ms),
+    ]
+    filter_label = " | ".join(filter_parts)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(
             "# ANIS BL11 审计日志导出 | 北京时间 (UTC+8) | 生成于 %s | %s\n"

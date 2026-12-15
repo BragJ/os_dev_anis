@@ -443,6 +443,18 @@
         </div>
       </div>
 
+      <!-- 台账导出的北京时间范围筛选 -->
+      <div class="flex flex-wrap items-center gap-2 pb-3 mb-2 text-xs">
+        <span class="text-slate-400 font-mono text-xs">导出台账时间范围 (北京时间):</span>
+        <input type="datetime-local" step="1" id="csvExportStart" onclick="if(this.showPicker) this.showPicker()"
+          class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-xs font-mono focus:border-sky-500 focus:outline-none cursor-pointer">
+        <span class="text-slate-500">至</span>
+        <input type="datetime-local" step="1" id="csvExportEnd" onclick="if(this.showPicker) this.showPicker()"
+          class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-xs font-mono focus:border-sky-500 focus:outline-none cursor-pointer">
+        <button type="button" onclick="clearCsvExportTime()" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs transition-all">清空时间</button>
+        <span class="text-[11px] text-slate-500">留空表示不限该端时间</span>
+      </div>
+
       <!-- 分类过滤标签条 -->
       <div class="flex flex-wrap items-center gap-2 pb-3 mb-2 text-xs">
         <span class="text-slate-400 font-mono text-xs">台账分类:</span>
@@ -517,6 +529,18 @@
             清空日志
           </button>
         </div>
+      </div>
+
+      <!-- 审计日志导出的北京时间范围筛选 -->
+      <div class="flex flex-wrap items-center gap-2 pb-3 text-xs">
+        <span class="text-slate-400 font-mono text-xs">导出 .log 时间范围 (北京时间):</span>
+        <input type="datetime-local" step="1" id="logExportStart" onclick="if(this.showPicker) this.showPicker()"
+          class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-xs font-mono focus:border-sky-500 focus:outline-none cursor-pointer">
+        <span class="text-slate-500">至</span>
+        <input type="datetime-local" step="1" id="logExportEnd" onclick="if(this.showPicker) this.showPicker()"
+          class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-xs font-mono focus:border-sky-500 focus:outline-none cursor-pointer">
+        <button type="button" onclick="clearLogExportTime()" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs transition-all">清空时间</button>
+        <span class="text-[11px] text-slate-500">留空表示不限该端时间</span>
       </div>
 
       <!-- 终端日志滚动窗口 -->
@@ -2449,8 +2473,42 @@
 
     function exportAnisCsv() {
       if (MODE !== 'live') { showToast('后端未连接，暂无法导出实验台账'); return; }
-      exportWithAuth('/api/export/csv', 'anis_runs_' + new Date().toISOString().slice(0, 10) + '.csv');
+      const start = ($('csvExportStart') && $('csvExportStart').value) || '';
+      const end = ($('csvExportEnd') && $('csvExportEnd').value) || '';
+      if (start && end && start > end) { showToast('开始时间不能晚于结束时间'); return; }
+      const params = [];
+      if (runFilter) params.push('category=' + encodeURIComponent(runFilter));
+      appendExportTimeParams(params, start, end);
+      const url = '/api/export/csv' + (params.length ? ('?' + params.join('&')) : '');
+      const filename = 'anis_runs_' + new Date().toISOString().slice(0, 10) + buildExportRangeSuffix(start, end) + '.csv';
+      exportWithAuth(url, filename);
       showToast('正在导出后端 CSV（UTF-8 BOM）');
+    }
+
+    function compactExportTime(raw) {
+      return String(raw || '').replace(/[^0-9]/g, '').slice(0, 14);
+    }
+
+    function buildExportRangeSuffix(start, end) {
+      if (!start && !end) return '';
+      const left = start ? compactExportTime(start) : 'any';
+      const right = end ? compactExportTime(end) : 'any';
+      return '_' + left + '-' + right;
+    }
+
+    function appendExportTimeParams(params, start, end) {
+      if (start) params.push('start_time=' + encodeURIComponent(start));
+      if (end) params.push('end_time=' + encodeURIComponent(end));
+    }
+
+    function clearCsvExportTime() {
+      if ($('csvExportStart')) $('csvExportStart').value = '';
+      if ($('csvExportEnd')) $('csvExportEnd').value = '';
+    }
+
+    function clearLogExportTime() {
+      if ($('logExportStart')) $('logExportStart').value = '';
+      if ($('logExportEnd')) $('logExportEnd').value = '';
     }
 
     async function exportWithAuth(url, filename) {
@@ -2471,8 +2529,15 @@
     }
 
     function exportAuditLog() {
-      const url = '/api/export/log' + (logFilter ? ('?category=' + encodeURIComponent(logFilter)) : '');
-      exportWithAuth(url, 'anis_audit_' + new Date().toISOString().slice(0, 10) + '.log');
+      const start = ($('logExportStart') && $('logExportStart').value) || '';
+      const end = ($('logExportEnd') && $('logExportEnd').value) || '';
+      if (start && end && start > end) { showToast('开始时间不能晚于结束时间'); return; }
+      const params = [];
+      if (logFilter) params.push('category=' + encodeURIComponent(logFilter));
+      appendExportTimeParams(params, start, end);
+      const url = '/api/export/log' + (params.length ? ('?' + params.join('&')) : '');
+      const filename = 'anis_audit_' + new Date().toISOString().slice(0, 10) + buildExportRangeSuffix(start, end) + '.log';
+      exportWithAuth(url, filename);
     }
 
     function exportBeamTimeHistory() {

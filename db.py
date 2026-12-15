@@ -836,18 +836,33 @@ class AnisDB:
                 conn.close()
 
     # --- Step 3 API helpers -------------------------------------------
-    def list_runs(self, limit: int = 200, category: str | None = None) -> list[dict]:
+    def list_runs(
+        self,
+        limit: int = 200,
+        category: str | None = None,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
+    ) -> list[dict]:
         condition = _RUN_FILTERS.get((category or "").strip().upper())
         sql = "SELECT * FROM runs"
-        params: tuple = ()
+        clauses: list[str] = []
+        params: list = []
         if condition:
-            sql += " WHERE " + condition
+            clauses.append("(%s)" % condition)
+        if start_ms is not None:
+            clauses.append("COALESCE(t0_ms, created_ms) >= ?")
+            params.append(int(start_ms))
+        if end_ms is not None:
+            clauses.append("COALESCE(t0_ms, created_ms) <= ?")
+            params.append(int(end_ms))
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY id DESC LIMIT ?"
-        params = (int(limit),)
+        params.append(int(limit))
         with self._lock:
             conn = self._connect()
             try:
-                rows = [dict(row) for row in conn.execute(sql, params)]
+                rows = [dict(row) for row in conn.execute(sql, tuple(params))]
                 for row in rows:
                     record_classification = row.get("classification")
                     display_status = _display_run_status(row)
@@ -862,7 +877,13 @@ class AnisDB:
             finally:
                 conn.close()
 
-    def list_logs(self, limit: int = 200, category: str | None = None) -> list[dict]:
+    def list_logs(
+        self,
+        limit: int = 200,
+        category: str | None = None,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
+    ) -> list[dict]:
         categories = [
             item.strip().upper()
             for item in (category or "").split(",")
@@ -879,8 +900,17 @@ class AnisDB:
                 clause += " OR event LIKE ?"
                 params.append("%" + keyword + "%")
             clauses.append(clause + ")")
+        where: list[str] = []
         if clauses:
-            sql += " WHERE " + " OR ".join(clauses)
+            where.append("(" + " OR ".join(clauses) + ")")
+        if start_ms is not None:
+            where.append("ts_ms >= ?")
+            params.append(int(start_ms))
+        if end_ms is not None:
+            where.append("ts_ms <= ?")
+            params.append(int(end_ms))
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id DESC LIMIT ?"
         params.append(int(limit))
         with self._lock:
