@@ -2225,8 +2225,9 @@
       let validCount = 0, totalSec = 0;
 
       items.forEach((r) => {
-        const isDebug = r.classification && r.classification !== '正式实验';
-        if (r.classification === '正式实验') {
+        const runStatus = (r.t0_ms != null && r.t1_ms == null) ? '出束中' : 'Run结束';
+        const isDebug = Boolean(r.is_debug);
+        if (r.is_formal) {
           validCount++;
           totalSec += Number(r.duration_s || 0);
         }
@@ -2256,8 +2257,8 @@
           <td class="px-1.5 py-2.5 text-right text-xs text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_b)}</td>
           <td class="px-1.5 py-2.5 text-right text-xs text-emerald-400">${fmtFrozenFluence(r.t1_ms, r.fluence_c)}</td>
           <td class="px-1.5 py-2.5 text-xs">
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold ${isDebug ? 'bg-slate-800 text-slate-400' : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'}">
-              ${escapeHtml(r.classification || r.status || '--')}
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold ${runStatus === '出束中' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
+              ${escapeHtml(runStatus)}
             </span>
           </td>
         `;

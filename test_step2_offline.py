@@ -14,6 +14,7 @@ import unittest
 from db import (
     STATUS_BEAM_ON,
     STATUS_FORMAL,
+    STATUS_RUN_END,
     STATUS_SWAPPING,
     STATUS_WAITING,
     AnisDB,
@@ -139,7 +140,7 @@ class AuditMessageNormalizationTest(unittest.TestCase):
             "屏蔽门关闭：闭锁复位，进入待出束状态，实验描述 1211":
                 "屏蔽门关闭：闭锁复位，进入待出束状态",
             "Run #2274 已归档：时长 153569.3 s，A/B/C 冻结注量 7327.39 / 4164.2 / 2642.665，判定为「调试/未启流控」":
-                "Run #2274 已归档：束流时长 153569.3 s，注量(Total / ≥1MeV / ≥10MeV)：7327.39 / 4164.2 / 2642.665 (10^9 n/cm²)，判定为「调试/未启流控」",
+                "Run #2274 已归档：束流时长 153569.3 s，注量(Total / ≥1MeV / ≥10MeV)：7327.39 / 4164.2 / 2642.665 (10^9 n/cm²)，判定为「Run结束」",
             "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10，A/B/C 注量待 t1 冻结":
                 "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10",
             "Run #2275 快照锁定：样品 1211，课题 P112026101200001，孔道 4, 1，束斑 6X10，Total / ≥1MeV / ≥10MeV 注量待 t1 冻结":
@@ -175,6 +176,36 @@ class DatabaseTest(unittest.TestCase):
         logs = db.list_audit_logs(limit=5)
         self.assertEqual(logs[0]["event"], "测试事件")
         self.assertEqual(logs[0]["ts_ms"], 4001)
+
+    def test_run_status_only_beam_on_and_run_end(self):
+        db = AnisDB(":memory:")
+        run_id = db.mark_door_open(3000, "B04")
+        db.mark_door_closed(4000, "B04")
+        db.lock_run_snapshot(4500, {"run_no": 2275, "gongkuang_raw": GONGKUANG})
+        beam_on = db.list_runs(limit=10)[0]
+        self.assertEqual(beam_on["status"], STATUS_BEAM_ON)
+        self.assertEqual(beam_on["classification"], STATUS_BEAM_ON)
+
+        db.finalize_run(run_id, 5000, 10.0, "调试/未启流控")
+        archived = db.list_runs(limit=10)[0]
+        self.assertEqual(archived["status"], STATUS_RUN_END)
+        self.assertEqual(archived["classification"], STATUS_RUN_END)
+        self.assertTrue(archived["is_debug"])
+        self.assertFalse(archived["is_formal"])
+
+        conn = db._connect()
+        try:
+            conn.execute(
+                "UPDATE runs SET status='实验结束', classification='实验结束' WHERE id=?",
+                (run_id,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        legacy = db.list_runs(limit=10)[0]
+        self.assertEqual(legacy["status"], STATUS_RUN_END)
+        self.assertEqual(legacy["classification"], STATUS_RUN_END)
+        self.assertTrue(legacy["is_debug"])
 
 
 class RecorderTest(unittest.TestCase):
@@ -275,7 +306,8 @@ class RecorderTest(unittest.TestCase):
         self.factory.fire(PV_RUN_NO, 2276)
         self._fire_and_wait(PV_SHUTTER_OFF, 1)
         run = self.db.latest_run()
-        self.assertEqual(run["status"], STATUS_FORMAL)
+        self.assertEqual(run["status"], STATUS_RUN_END)
+        self.assertEqual(run["classification"], STATUS_FORMAL)
         self.assertEqual(run["t1_ms"], t1_ms)
         # duration_s 只冻结 t1 时刻的 SOFT:beamtime 原值，不做任何时间差计算。
         self.assertAlmostEqual(run["duration_s"], 3723.125)
@@ -363,7 +395,8 @@ class RecorderTest(unittest.TestCase):
         self.factory.fire(PV_BEAMTIME, 18.75)
         self._fire_and_wait(PV_SHUTTER_OFF, 1)
         run = self.db.latest_run()
-        self.assertEqual(run["status"], "调试/未启流控")
+        self.assertEqual(run["status"], STATUS_RUN_END)
+        self.assertEqual(run["classification"], "调试/未启流控")
         self.assertAlmostEqual(run["duration_s"], 18.75)
 
     def test_door_times_are_not_reused_without_new_door_edge(self):
@@ -402,7 +435,8 @@ class RecorderTest(unittest.TestCase):
         self.factory.fire(PV_RUN_NO, 2278)
         self._fire_and_wait(PV_SHUTTER_OFF, 1)
         third = self.db.latest_run()
-        self.assertEqual(third["status"], STATUS_FORMAL)
+        self.assertEqual(third["status"], STATUS_RUN_END)
+        self.assertEqual(third["classification"], STATUS_FORMAL)
         self.assertIsNone(third["door_open_ms"])
         self.assertIsNone(third["door_close_ms"])
 
@@ -458,7 +492,8 @@ class RecorderTest(unittest.TestCase):
         self.factory.values[PV_BEAMTIME] = None
         self._fire_and_wait(PV_SHUTTER_OFF, 1)
         run = self.db.latest_run()
-        self.assertEqual(run["status"], "调试/未启流控")
+        self.assertEqual(run["status"], STATUS_RUN_END)
+        self.assertEqual(run["classification"], "调试/未启流控")
         self.assertIsNone(run["duration_s"])
 
     def test_continuous_pv_and_power_jitter_do_not_log(self):

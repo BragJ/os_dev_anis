@@ -17,6 +17,7 @@ from db import (
     STATUS_BEAM_ON,
     STATUS_DEBUG,
     STATUS_FORMAL,
+    STATUS_RUN_END,
     AnisDB,
 )
 from parser import Gongkuang, parse_gongkuang
@@ -885,6 +886,7 @@ class AnisRecorder:
             classification = STATUS_DEBUG
         else:
             classification = STATUS_FORMAL
+        run_status = STATUS_RUN_END
 
         run_id = active.get("run_id")
         if run_id is None and snapshot is not None:
@@ -920,7 +922,7 @@ class AnisRecorder:
             "归档",
             ts_ms=ts_ms,
             pv=PV_SHUTTER_OFF,
-            value=classification,
+            value=run_status,
             category="SHUTTER",
             message="Run #%s 已归档：束流时长 %s s，注量(Total / ≥1MeV / ≥10MeV)：%s / %s / %s (10^9 n/cm²)，判定为「%s」"
                     % ("--" if run_no_t0 is None else int(run_no_t0),
@@ -928,7 +930,7 @@ class AnisRecorder:
                        "--" if frozen["a"] is None else "%.3f" % frozen["a"],
                        "--" if frozen["b"] is None else "%.3f" % frozen["b"],
                        "--" if frozen["c"] is None else "%.3f" % frozen["c"],
-                       classification),
+                       run_status),
             run_id=run_id,
         )
         self._previous_run_no = run_no_t1

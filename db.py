@@ -23,6 +23,7 @@ DEFAULT_SAMPLE_NO = "B04"
 STATUS_SWAPPING = "换样中"
 STATUS_WAITING = "待出束"
 STATUS_BEAM_ON = "出束中"
+STATUS_RUN_END = "Run结束"
 STATUS_FORMAL = "正式实验"
 STATUS_DEBUG = "调试/未启流控"
 
@@ -524,7 +525,7 @@ class AnisDB:
                     "soft_beamtime=COALESCE(?, soft_beamtime), "
                     "updated_ms=? WHERE id=? AND t1_ms IS NULL",
                     (
-                        classification,
+                        STATUS_RUN_END,
                         classification,
                         int(t1_ms),
                         None if duration_s is None else float(duration_s),
@@ -846,7 +847,18 @@ class AnisDB:
         with self._lock:
             conn = self._connect()
             try:
-                return [dict(row) for row in conn.execute(sql, params)]
+                rows = [dict(row) for row in conn.execute(sql, params)]
+                for row in rows:
+                    record_classification = row.get("classification")
+                    display_status = _display_run_status(row)
+                    # 台账对外只暴露两种状态；内部正式/调试分类转换为布尔标志供前端统计。
+                    row["is_debug"] = bool(
+                        record_classification and record_classification != STATUS_FORMAL
+                    )
+                    row["is_formal"] = record_classification == STATUS_FORMAL
+                    row["status"] = display_status
+                    row["classification"] = display_status
+                return rows
             finally:
                 conn.close()
 
@@ -1043,6 +1055,13 @@ _RUN_FILTERS = {
     "INTERLOCK": "classification = '调试/未启流控'",
 }
 
+
+def _display_run_status(row: dict) -> str:
+    """台账展示仅保留「出束中」与「Run结束」两种状态。"""
+    if row.get("t0_ms") is not None and row.get("t1_ms") is None:
+        return STATUS_BEAM_ON
+    return STATUS_RUN_END
+
 _LOG_FILTERS = {
     "SHUTTER": ["快门", "Shutter", "SHTR", "归档"],
     "DOOR": ["屏蔽门", "DOOR", "PPS"],
@@ -1057,6 +1076,7 @@ __all__ = [
     "DEFAULT_DB_PATH",
     "DEFAULT_SAMPLE_NO",
     "STATUS_BEAM_ON",
+    "STATUS_RUN_END",
     "STATUS_DEBUG",
     "STATUS_FORMAL",
     "STATUS_SWAPPING",

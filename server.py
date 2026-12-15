@@ -203,6 +203,12 @@ def normalize_audit_message(message) -> str:
     )
     # 归档日志统一使用“束流时长”，与当前 recorder 输出保持一致。
     text = re.sub(r"已归档：\s*时长\s*", "已归档：束流时长 ", text)
+    # 归档状态统一为「Run结束」，兼容历史日志里的正式实验/调试/实验结束。
+    text = re.sub(
+        r"判定为「(?:实验结束|正式实验|调试/未启流控)」",
+        "判定为「Run结束」",
+        text,
+    )
     return text
 
 
@@ -895,6 +901,8 @@ def api_export_csv(category: str | None = Query(default=None)):
                     value = format_export_time_full(value)
                 elif key.endswith("_ms"):
                     value = ms_to_text(value)
+                elif key in ("status", "classification"):
+                    value = row.get("status") or row.get("classification")
                 values.append("" if value is None else value)
             writer.writerow(values)
     return FileResponse(
