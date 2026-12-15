@@ -133,8 +133,6 @@ CSV_COLUMNS = [
     ("fluence_delta_a", "A路注量增量"),
     ("fluence_delta_b", "B路注量增量"),
     ("fluence_delta_c", "C路注量增量"),
-    ("confirmed", "核签"),
-    ("confirmed_by", "核签人"),
 ]
 
 
@@ -897,8 +895,6 @@ def api_export_csv(category: str | None = Query(default=None)):
                     value = format_export_time_full(value)
                 elif key.endswith("_ms"):
                     value = ms_to_text(value)
-                elif key == "confirmed":
-                    value = "是" if value else "否"
                 values.append("" if value is None else value)
             writer.writerow(values)
     return FileResponse(
