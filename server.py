@@ -209,6 +209,11 @@ def normalize_audit_message(message) -> str:
         "判定为「Run结束」",
         text,
     )
+    # 归档结束文案去掉“判定为”，统一为“，Run结束”。
+    text = re.sub(r"[，,]?\s*判定为「[^」\n]*」", "，Run结束", text)
+    # 中子开关开启文案统一为“建立 Run 开始记录，锁定样品与工况快照”。
+    text = text.replace("建立 Run 记录", "建立 Run 开始记录")
+    text = re.sub(r"[，,]?\s*\d+(?:\.\d+)?\s*ms\s*后锁定样品与工况快照", "，锁定样品与工况快照", text)
     return text
 
 

@@ -2319,6 +2319,9 @@
         `注量(Total / ≥1MeV / ≥10MeV)：${values.trim()} (10^9 n/cm²)`);
       text = text.replace(/A\/B\/C\s*注量待\s*t1\s*冻结/g, 'Total / ≥1MeV / ≥10MeV 注量待 t1 冻结');
       text = text.replace(/已归档：\s*时长\s*/g, '已归档：束流时长 ');
+      text = text.replace(/[，,]?\s*判定为「[^」\n]*」/g, '，Run结束');
+      text = text.replace(/建立 Run 记录/g, '建立 Run 开始记录');
+      text = text.replace(/[，,]?\s*\d+(?:\.\d+)?\s*ms\s*后锁定样品与工况快照/g, '，锁定样品与工况快照');
       return text;
     }
 

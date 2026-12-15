@@ -741,8 +741,7 @@ class AnisRecorder:
                 pv=PV_SHUTTER_ON,
                 value="0 -> 1",
                 category="SHUTTER",
-                message="中子开关开启（t0）：建立 Run 记录，%.0f ms 后锁定样品与工况快照"
-                        % (self._delayed_read_s * 1000),
+                message="中子开关开启（t0）：建立 Run 开始记录，锁定样品与工况快照",
             )
         elif previous == 1 and current == 0:
             self.db.log_event(
@@ -924,7 +923,7 @@ class AnisRecorder:
             pv=PV_SHUTTER_OFF,
             value=run_status,
             category="SHUTTER",
-            message="Run #%s 已归档：束流时长 %s s，注量(Total / ≥1MeV / ≥10MeV)：%s / %s / %s (10^9 n/cm²)，判定为「%s」"
+            message="Run #%s 已归档：束流时长 %s s，注量(Total / ≥1MeV / ≥10MeV)：%s / %s / %s (10^9 n/cm²)，%s"
                     % ("--" if run_no_t0 is None else int(run_no_t0),
                        "--" if duration_s is None else "%.1f" % duration_s,
                        "--" if frozen["a"] is None else "%.3f" % frozen["a"],
