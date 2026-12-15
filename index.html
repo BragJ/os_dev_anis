@@ -44,10 +44,6 @@
   <!-- ================= 顶部全局状态栏 ================= -->
   <header class="h-16 bg-[#0f172a]/95 backdrop-blur-md border-b border-slate-800 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-40">
     <div class="flex items-center gap-3 min-w-0">
-      <button type="button" id="navToggleBtn" onclick="toggleNavSidebar()" title="展开/收起功能导航栏"
-        class="w-9 h-9 shrink-0 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-300 hover:text-white border border-slate-700 flex items-center justify-center transition-all" aria-label="展开/收起功能导航栏" aria-controls="mainNavSidebar" aria-expanded="false">
-        <i class="ph ph-list text-xl"></i>
-      </button>
       <div class="w-9 h-9 shrink-0 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center text-white font-bold shadow-lg shadow-orange-500/20">
         <i class="ph ph-crosshair text-xl"></i>
       </div>
@@ -113,9 +109,9 @@
   <div class="flex-1 flex flex-col lg:flex-row w-full min-h-0">
 
     <!-- 左侧扁平 Tab 导航栏 -->
-    <aside id="mainNavSidebar" class="hidden w-full lg:w-56 shrink-0 bg-[#0b111e] border-b lg:border-b-0 lg:border-r border-slate-800 p-3 flex-row lg:flex-col justify-between gap-2">
+    <aside id="mainNavSidebar" class="w-full lg:w-56 shrink-0 bg-[#0b111e] border-b lg:border-b-0 lg:border-r border-slate-800 p-3 flex flex-row lg:flex-col justify-between gap-2">
       <nav class="flex flex-row lg:flex-col gap-1.5 w-full">
-        <button type="button" id="nav-monitor" onclick="switchMainTab('monitor'); toggleNavSidebar(false)"
+        <button type="button" id="nav-monitor" onclick="switchMainTab('monitor')"
           class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm shadow-sky-500/10">
           <span class="flex items-center gap-2">
             <i class="ph ph-monitor text-base text-sky-400"></i>
@@ -124,7 +120,7 @@
           <span id="navBadgeRuns" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/25 text-sky-200">-- 条</span>
         </button>
 
-        <button type="button" id="nav-beamtime" onclick="switchMainTab('beamtime'); toggleNavSidebar(false)"
+        <button type="button" id="nav-beamtime" onclick="switchMainTab('beamtime')"
           class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
           <span class="flex items-center gap-2">
             <i class="ph ph-calculator text-base text-emerald-400"></i>
@@ -133,7 +129,7 @@
           <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">核算</span>
         </button>
 
-        <button type="button" id="nav-admin" onclick="switchMainTab('admin'); toggleNavSidebar(false)" class="hidden w-full items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
+        <button type="button" id="nav-admin" onclick="switchMainTab('admin')" class="hidden w-full items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
           <span class="flex items-center gap-2">
             <i class="ph ph-shield-check text-base text-amber-400"></i>
             <span>用户权限审批</span>
@@ -965,21 +961,6 @@
     };
 
     // ================= 左侧一级 Tab 切换 =================
-    function toggleNavSidebar(force) {
-      const aside = $('mainNavSidebar');
-      const btn = $('navToggleBtn');
-      if (!aside) return;
-      const expand = typeof force === 'boolean' ? force : aside.classList.contains('hidden');
-      if (expand) {
-        aside.classList.remove('hidden');
-        aside.classList.add('flex');
-      } else {
-        aside.classList.add('hidden');
-        aside.classList.remove('flex');
-      }
-      if (btn) btn.setAttribute('aria-expanded', expand ? 'true' : 'false');
-    }
-
     function switchMainTab(tab) {
       if (tab === 'admin' && (!authUser || authUser.role !== 'admin')) {
         showToast('仅管理员可访问用户权限审批');
