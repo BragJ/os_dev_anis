@@ -1051,32 +1051,6 @@ class AnisDB:
             finally:
                 conn.close()
 
-    def reset_logs(self, include_runs: bool = True) -> dict[str, int]:
-        """清空联调日志；默认同时清掉未归档的联调 Run。"""
-        with self._lock:
-            conn = self._connect()
-            try:
-                removed_logs = conn.execute("DELETE FROM audit_logs").rowcount
-                removed_runs = conn.execute("DELETE FROM runs").rowcount if include_runs else 0
-                conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('runs', 'audit_logs')")
-                conn.commit()
-                return {"logs": max(removed_logs, 0), "runs": max(removed_runs, 0)}
-            finally:
-                conn.close()
-
-    def clear_logs(self) -> int:
-        """仅清空审计日志，保留 Run 台账。"""
-        with self._lock:
-            conn = self._connect()
-            try:
-                removed = conn.execute("DELETE FROM audit_logs").rowcount
-                conn.execute("DELETE FROM sqlite_sequence WHERE name='audit_logs'")
-                conn.commit()
-                return max(removed, 0)
-            finally:
-                conn.close()
-
-
 _RUN_FILTERS = {
     "SHUTTER": "(t0_ms IS NOT NULL OR t1_ms IS NOT NULL)",
     "DOOR": "(door_open_ms IS NOT NULL OR door_close_ms IS NOT NULL)",

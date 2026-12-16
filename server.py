@@ -795,16 +795,6 @@ def api_logs(
     return {"ok": True, "items": items}
 
 
-@app.post("/api/logs/clear")
-def api_logs_clear(user: dict = Depends(require_admin)):
-    removed = STATE.db.clear_logs()
-    STATE.db.log_event(
-        "审计日志清空",
-        detail="admin=%s removed=%d" % (user["username"], removed),
-    )
-    return {"ok": True, "removed": removed}
-
-
 @app.post("/api/runs/{run_id}/confirm")
 def api_confirm_run(
     run_id: int,

@@ -525,9 +525,6 @@
           <a href="javascript:void(0)" onclick="exportAuditLog()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-700/40 font-medium flex items-center gap-1.5 transition-all">
             <i class="ph ph-file-text text-base"></i> 导出 .log 审计文本
           </a>
-          <button id="clearLogsBtn" onclick="clearAuditLogs()" class="hidden px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-rose-300 border border-slate-800 text-xs transition-all">
-            清空日志
-          </button>
         </div>
       </div>
 
@@ -1072,9 +1069,6 @@
       });
       const staffPanel = $('staffConfigPanel');
       if (staffPanel) staffPanel.title = readonly ? '需要值班员或管理员权限才能修改人员配置' : '';
-
-      const clearBtn = $('clearLogsBtn');
-      if (clearBtn) clearBtn.classList.toggle('hidden', !isAdmin());
 
       const navAdmin = $('nav-admin');
       if (navAdmin) {
@@ -2420,21 +2414,6 @@
       logFilter = select.value || '';
       logResetToTop = true;
       if (MODE === 'live') loadLogs();
-    }
-
-    async function clearAuditLogs() {
-      if (!isAdmin()) { showToast('仅管理员可清空审计日志'); return; }
-      if (MODE !== 'live') { showToast('后端未连接，暂无审计日志可清空'); return; }
-      if (!confirm('确认清空全部审计日志吗？Run 台账会保留。')) return;
-      try {
-        const resp = await authFetch('/api/logs/clear', { method: 'POST' });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const data = await resp.json();
-        showToast('已清空 ' + data.removed + ' 条审计日志');
-        await loadLogs();
-      } catch (err) {
-        showToast('清空失败：' + err.message);
-      }
     }
 
     // ============ 值班人员仅写本地 SQLite，绝不写 PV ============
