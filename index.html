@@ -2414,7 +2414,7 @@
       $('statValidRuns').innerText = validCount;
       $('statTotalSec').innerText = totalSec.toFixed(1);
       const navBadge = $('navBadgeRuns');
-      if (navBadge) navBadge.innerText = validCount + ' 条';
+      if (navBadge) navBadge.innerText = items.length + ' 条';
     }
 
     const LOG_BADGE_STYLES = {
