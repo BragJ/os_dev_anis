@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import re
 import threading
 import time
 from collections import deque
@@ -44,6 +45,20 @@ PV_FLUX_C = "EXP_IB1_ANIS:proton:CalcC:ai"
 PV_TOTAL_A = "EXP_IB1_ANIS:proton:CalcTotalA:ai"
 PV_TOTAL_B = "EXP_IB1_ANIS:proton:CalcTotalB:ai"
 PV_TOTAL_C = "EXP_IB1_ANIS:proton:CalcTotalC:ai"
+
+FLOW_METADATA_PVS = (PV_PROPOSAL, PV_USER_ID, PV_EXP_DESC, PV_BEAMSIZE)
+FLOW_METADATA_LABELS = {
+    PV_PROPOSAL: "课题编号",
+    PV_USER_ID: "用户 ID",
+    PV_EXP_DESC: "实验描述",
+    PV_BEAMSIZE: "束斑尺寸",
+}
+
+# 仅在专用 beamsize PV 为空/离线时，作为工况串的兜底解析。
+_GONGKUANG_BEAMSIZE_RE = re.compile(
+    r"(?:^|[;,])\s*(?:BEAMSIZE|BEAM_SIZE|BS|束斑)\s*[:=]\s*([^;,\s]+)",
+    re.IGNORECASE,
+)
 
 EDGE_PVS = {PV_DOOR, PV_SHUTTER_ON, PV_SHUTTER_OFF}
 
@@ -149,6 +164,16 @@ def _clean_text(value) -> str | None:
     return text
 
 
+def _beamsize_from_gongkuang(raw) -> str | None:
+    text = _clean_text(raw)
+    if not text:
+        return None
+    match = _GONGKUANG_BEAMSIZE_RE.search(text)
+    if not match:
+        return None
+    return _clean_text(match.group(1))
+
+
 class _SignalQueue:
     """简单的 FIFO 信号队列，刻意不暴露 put/put_nowait 名称。"""
 
@@ -239,6 +264,7 @@ class AnisRecorder:
         clock_ms=None,
         delayed_read_s: float = 0.45,
         connect_timeout: float = 10.0,
+        flow_debounce_s: float = 1.5,
     ):
         self.db = db
         self._clock_ms = clock_ms or (lambda: time.time_ns() // 1_000_000)
@@ -254,6 +280,10 @@ class AnisRecorder:
         self._last_values: dict[str, object] = {}
         self._last_gongkuang_fp: tuple | None = None
         self._last_gongkuang: Gongkuang | None = None
+        self._flow_debounce_s = max(0.0, float(flow_debounce_s))
+        self._confirmed_flow_values: dict[str, str | None] = {}
+        self._pending_flow_changes: dict[str, dict] = {}
+        self._flow_change_seq = 0
         self._previous_run_no: float | None = None
         self._active_run: dict | None = None
         self._down_pvs: set[str] = set()
@@ -296,6 +326,7 @@ class AnisRecorder:
                 self._last_values[name] = value
         self._previous_run_no = _as_float(self._last_values.get(PV_RUN_NO))
         self._seed_door_timestamps()
+        self._seed_flow_metadata_baseline()
         if self._last_values.get(PV_GONGKUANG) is not None:
             parsed = parse_gongkuang(self._last_values[PV_GONGKUANG])
             self._last_gongkuang_fp = parsed.fingerprint()
@@ -312,6 +343,21 @@ class AnisRecorder:
     def _seed_door_timestamps(self) -> None:
         """服务启动时绝不把历史 Run 的门时间带入下一个快门周期。"""
         self._clear_pending_door_state(discard_drafts=True)
+
+    def _seed_flow_metadata_baseline(self) -> None:
+        """启动时记录 DAQ 元数据基线，避免首帧回放被误判为变更。"""
+        for name in FLOW_METADATA_PVS:
+            self._confirmed_flow_values[name] = _clean_text(self._last_values.get(name))
+
+    def _resolve_beamsize(self, pv_value, gongkuang_raw, *, pv_connected: bool = True) -> str | None:
+        """专用 beamsize PV 为唯一权威来源；仅空值/离线时回退工况串。"""
+        dedicated = _clean_text(pv_value) if pv_connected else None
+        if dedicated:
+            return dedicated
+        fallback = _beamsize_from_gongkuang(gongkuang_raw)
+        if fallback:
+            return fallback
+        return None
 
     def _clear_pending_door_state(self, discard_drafts: bool = False) -> None:
         """清零待绑定门时间；必要时同时清理库中未进入 t0 的草稿行。"""
@@ -347,6 +393,11 @@ class AnisRecorder:
             return
 
         parsed = parse_gongkuang(self._last_values.get(PV_GONGKUANG))
+        restored_beamsize = session.get("beamsize") or self._resolve_beamsize(
+            self._last_values.get(PV_BEAMSIZE),
+            self._last_values.get(PV_GONGKUANG),
+            pv_connected=self._is_connected(self._clients.get(PV_BEAMSIZE)),
+        )
         snapshot = RunSnapshot(
             run_no=_as_float(session.get("run_no")),
             gongkuang_raw=session.get("gongkuang_raw"),
@@ -354,7 +405,7 @@ class AnisRecorder:
             proposal_id=session.get("proposal_id"),
             user_id=session.get("user_id"),
             exp_desc=_clean_text(self._last_values.get(PV_EXP_DESC)) or _clean_text(session.get("exp_desc")),
-            beamsize=session.get("beamsize"),
+            beamsize=restored_beamsize,
             run_start=session.get("soft_runstarttime"),
             runtime=_as_float(session.get("soft_runtime")),
             beamtime=_as_float(session.get("soft_beamtime")),
@@ -478,6 +529,11 @@ class AnisRecorder:
         parsed = run_snapshot.gongkuang if run_snapshot else None
         if parsed is None and values.get(PV_GONGKUANG) is not None:
             parsed = parse_gongkuang(values[PV_GONGKUANG])
+        live_beamsize = self._resolve_beamsize(
+            values.get(PV_BEAMSIZE),
+            values.get(PV_GONGKUANG),
+            pv_connected=self._is_connected(self._clients.get(PV_BEAMSIZE)),
+        )
         pending = self.db.pending_run()
 
         return {
@@ -519,7 +575,7 @@ class AnisRecorder:
             "proposal_id": run_snapshot.proposal_id if run_snapshot else _text(values.get(PV_PROPOSAL)),
             "exp_desc": _clean_text(values.get(PV_EXP_DESC)),
             "sample_no": _clean_text(values.get(PV_EXP_DESC)),
-            "beamsize": run_snapshot.beamsize if run_snapshot else _text(values.get(PV_BEAMSIZE)),
+            "beamsize": run_snapshot.beamsize if run_snapshot else live_beamsize,
             "pending_run_id": pending["id"] if pending else None,
             "pending_sample_no": pending.get("sample_no") if pending else None,
             "values": dict(values),
@@ -605,6 +661,8 @@ class AnisRecorder:
             try:
                 if kind == "snapshot":
                     self._take_snapshot(*args)
+                elif kind == "flow_confirm":
+                    self._confirm_flow_change(*args)
             except Exception:  # noqa: BLE001
                 continue
 
@@ -649,7 +707,7 @@ class AnisRecorder:
                     self._on_shutter_off_edge(prev_state, new_state, local_ms)
         elif name == PV_RUN_NO:
             self._on_run_no_change(previous, value, local_ms)
-        elif name in (PV_PROPOSAL, PV_USER_ID, PV_EXP_DESC, PV_BEAMSIZE):
+        elif name in FLOW_METADATA_PVS:
             self._on_flow_config_change(name, previous, value, local_ms)
         else:
             # 其余为连续模拟量（三路通量/注量、功率、流控时间等），只更新缓存不写库。
@@ -675,21 +733,65 @@ class AnisRecorder:
         )
 
     def _on_flow_config_change(self, name: str, previous, value, ts_ms: int) -> None:
-        if previous is None or value is None:
+        clean_value = _clean_text(value)
+        if clean_value is None:
             return
-        label = {
-            PV_PROPOSAL: "课题编号",
-            PV_USER_ID: "用户 ID",
-            PV_EXP_DESC: "实验描述",
-            PV_BEAMSIZE: "束斑尺寸",
-        }.get(name, "流控信息")
+        if name not in self._confirmed_flow_values:
+            self._confirmed_flow_values[name] = _clean_text(previous)
+        confirmed = self._confirmed_flow_values.get(name)
+        if confirmed is None:
+            self._confirmed_flow_values[name] = clean_value
+            self._pending_flow_changes.pop(name, None)
+            return
+        if clean_value == confirmed:
+            self._pending_flow_changes.pop(name, None)
+            return
+
+        self._flow_change_seq += 1
+        token = self._flow_change_seq
+        self._pending_flow_changes[name] = {
+            "value": value,
+            "clean_value": clean_value,
+            "ts_ms": int(ts_ms),
+            "token": token,
+        }
+        if self._flow_debounce_s <= 0:
+            self._confirm_flow_change(name, token)
+            return
+        self._schedule_flow_confirm(name, token)
+
+    def _schedule_flow_confirm(self, name: str, token: int) -> None:
+        with self._heap_lock:
+            self._heap_seq += 1
+            heapq.heappush(
+                self._heap,
+                (
+                    time.monotonic() + self._flow_debounce_s,
+                    self._heap_seq,
+                    "flow_confirm",
+                    (name, token),
+                ),
+            )
+
+    def _confirm_flow_change(self, name: str, token: int) -> None:
+        pending = self._pending_flow_changes.get(name)
+        if not pending or int(pending.get("token") or -1) != int(token):
+            return
+        clean_value = pending.get("clean_value")
+        confirmed = self._confirmed_flow_values.get(name)
+        if not clean_value or clean_value == confirmed:
+            self._pending_flow_changes.pop(name, None)
+            return
+        self._confirmed_flow_values[name] = clean_value
+        self._pending_flow_changes.pop(name, None)
+        label = FLOW_METADATA_LABELS.get(name, "流控信息")
         self.db.log_event(
             "%s变更" % label,
-            ts_ms=ts_ms,
+            ts_ms=int(pending.get("ts_ms") or self._clock_ms()),
             pv=name,
-            value=value,
+            value=pending.get("value"),
             category="DAQ",
-            message="%s由 %s 变更为 %s" % (label, _clean_text(previous) or "--", _clean_text(value) or "--"),
+            message="%s由 %s 变更为 %s" % (label, confirmed or "--", clean_value),
         )
 
     def _on_door_edge(self, previous: int, current: int, ts_ms: int) -> None:
@@ -764,7 +866,11 @@ class AnisRecorder:
         proposal_id = _text(self._read(PV_PROPOSAL))
         user_id = _text(self._read(PV_USER_ID))
         exp_desc = _clean_text(self._read(PV_EXP_DESC))
-        beamsize = _text(self._read(PV_BEAMSIZE))
+        beamsize = self._resolve_beamsize(
+            self._read(PV_BEAMSIZE),
+            gongkuang_raw,
+            pv_connected=self._is_connected(self._clients.get(PV_BEAMSIZE)),
+        )
         run_start = _as_text_value(self._read(PV_RUN_START))
         runtime = _as_float(self._read(PV_RUNTIME))
         beamtime = _as_float(self._read(PV_BEAMTIME))
