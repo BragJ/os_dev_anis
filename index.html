@@ -490,6 +490,13 @@
 
         <!-- 筛选与一键导出工具组 -->
         <div class="flex flex-wrap items-center gap-2 text-xs">
+          <div class="flex items-center gap-1.5">
+            <input id="runKeywordInput" type="text" placeholder="搜索 Run号 / 课题 / 用户 / 样品..."
+              oninput="onRunKeywordInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();applyRunSearch();}"
+              class="w-56 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 text-xs placeholder:text-slate-500 focus:border-sky-500 focus:outline-none">
+            <button type="button" onclick="clearRunKeyword()" title="清空搜索"
+              class="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs transition-all">清空</button>
+          </div>
           <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer mr-2">
             <input type="checkbox" id="chkHideDebug" onchange="renderRunTable()" class="rounded bg-slate-900 border-slate-700 text-sky-500">
             <span>隐藏“调试/未启流控”短脉冲</span>
@@ -552,6 +559,19 @@
             <!-- JS 渲染 -->
           </tbody>
         </table>
+      </div>
+
+      <!-- 分页控制栏 -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-3 mt-2 border-t border-slate-800 text-xs">
+        <div class="flex flex-wrap items-center gap-2 text-slate-400 font-mono">
+          <span id="runPageSummary">共 -- 条记录 · 第 -- / -- 页</span>
+          <select id="runPageSizeSelect" onchange="onRunPageSizeChange(this)" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 text-xs focus:border-sky-500 focus:outline-none">
+            <option value="20">20 条/页</option>
+            <option value="50">50 条/页</option>
+            <option value="100">100 条/页</option>
+          </select>
+        </div>
+        <div id="runPagination" class="flex flex-wrap items-center gap-1"></div>
       </div>
     </div>
 
@@ -943,6 +963,13 @@
     let MODE = "offline";
     let activeMainTab = "monitor";
     let runFilter = "";
+    let runKeyword = "";
+    let runPage = 1;
+    let runPageSize = 20;
+    let runTotal = 0;
+    let runTotalPages = 1;
+    let runAllTotal = 0;
+    let runKeywordTimer = null;
     let logFilter = "";
     let logRenderSignature = null;
     let logResetToTop = false;
@@ -2343,11 +2370,99 @@
     }
 
     async function loadRuns() {
-      const url = '/api/runs?limit=200' + (runFilter ? ('&category=' + encodeURIComponent(runFilter)) : '');
+      const params = [
+        'page=' + encodeURIComponent(runPage),
+        'page_size=' + encodeURIComponent(runPageSize)
+      ];
+      if (runFilter) params.push('category=' + encodeURIComponent(runFilter));
+      if (runKeyword) params.push('keyword=' + encodeURIComponent(runKeyword));
+      const url = '/api/runs?' + params.join('&');
       const resp = await fetch(url, { cache: 'no-store' });
       if (!resp.ok) return;
       const data = await resp.json();
+      runPage = Number(data.page || 1);
+      runPageSize = Number(data.page_size || runPageSize);
+      runTotal = Number(data.total || 0);
+      runTotalPages = Math.max(1, Number(data.total_pages || 1));
+      runAllTotal = Number(data.all_total != null ? data.all_total : runTotal);
       renderRunRows(data.items || []);
+      renderRunPagination();
+    }
+
+    function renderRunPagination() {
+      const summary = $('runPageSummary');
+      if (summary) {
+        summary.innerText = `共 ${runTotal} 条记录 · 第 ${runPage} / ${runTotalPages} 页`;
+      }
+      const sizeSelect = $('runPageSizeSelect');
+      if (sizeSelect && String(sizeSelect.value) !== String(runPageSize)) {
+        sizeSelect.value = String(runPageSize);
+      }
+      const holder = $('runPagination');
+      if (!holder) return;
+      const btnClass = "px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs font-mono transition-all";
+      const activeClass = "px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/40 text-xs font-mono font-bold";
+      const disabledClass = "px-2 py-1 rounded-lg bg-slate-900/40 text-slate-600 border border-slate-800 text-xs font-mono cursor-not-allowed";
+      const parts = [];
+      const mkBtn = (label, targetPage, disabled, active) => {
+        if (disabled) {
+          return `<button type="button" class="${disabledClass}" disabled>${label}</button>`;
+        }
+        const cls = active ? activeClass : btnClass;
+        return `<button type="button" class="${cls}" onclick="goRunPage(${targetPage})">${label}</button>`;
+      };
+      parts.push(mkBtn('首页', 1, runPage <= 1, false));
+      parts.push(mkBtn('上一页', Math.max(1, runPage - 1), runPage <= 1, false));
+      const windowStart = Math.max(1, runPage - 2);
+      const windowEnd = Math.min(runTotalPages, windowStart + 4);
+      for (let p = windowStart; p <= windowEnd; p++) {
+        parts.push(mkBtn(String(p), p, false, p === runPage));
+      }
+      parts.push(mkBtn('下一页', Math.min(runTotalPages, runPage + 1), runPage >= runTotalPages, false));
+      parts.push(mkBtn('末页', runTotalPages, runPage >= runTotalPages, false));
+      holder.innerHTML = parts.join('');
+    }
+
+    function goRunPage(targetPage) {
+      const next = Math.max(1, Math.min(runTotalPages, Number(targetPage) || 1));
+      if (next === runPage) return;
+      runPage = next;
+      if (MODE === 'live') loadRuns().catch(() => {});
+    }
+
+    function onRunPageSizeChange(select) {
+      const size = Number(select.value) || 20;
+      runPageSize = Math.max(10, Math.min(200, size));
+      runPage = 1;
+      if (MODE === 'live') loadRuns().catch(() => {});
+    }
+
+    function onRunKeywordInput() {
+      clearTimeout(runKeywordTimer);
+      runKeywordTimer = setTimeout(() => {
+        applyRunSearch();
+      }, 350);
+    }
+
+    function applyRunSearch() {
+      clearTimeout(runKeywordTimer);
+      const input = $('runKeywordInput');
+      const next = input ? input.value.trim() : '';
+      if (next === runKeyword) return;
+      runKeyword = next;
+      runPage = 1;
+      if (MODE === 'live') loadRuns().catch(() => {});
+    }
+
+    function clearRunKeyword() {
+      clearTimeout(runKeywordTimer);
+      const input = $('runKeywordInput');
+      if (input) input.value = '';
+      if (runKeyword) {
+        runKeyword = '';
+        runPage = 1;
+        if (MODE === 'live') loadRuns().catch(() => {});
+      }
     }
 
     async function loadLogs() {
@@ -2414,7 +2529,7 @@
       $('statValidRuns').innerText = validCount;
       $('statTotalSec').innerText = totalSec.toFixed(1);
       const navBadge = $('navBadgeRuns');
-      if (navBadge) navBadge.innerText = items.length + ' 条';
+      if (navBadge) navBadge.innerText = (runAllTotal || runTotal || items.length) + ' 条';
     }
 
     const LOG_BADGE_STYLES = {
@@ -2542,6 +2657,7 @@
 
     function setRunFilter(btn) {
       runFilter = btn.dataset.runFilter || '';
+      runPage = 1;
       document.querySelectorAll('.run-filter').forEach((el) => {
         if (el === btn) {
           el.className = "run-filter px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-xs font-mono";
@@ -2589,6 +2705,10 @@
         $('statTotalSec').innerText = '--';
         const navBadge = $('navBadgeRuns');
         if (navBadge) navBadge.innerText = '-- 条';
+        const summary = $('runPageSummary');
+        if (summary) summary.innerText = '共 -- 条记录 · 第 -- / -- 页';
+        const holder = $('runPagination');
+        if (holder) holder.innerHTML = '';
       }
     }
 

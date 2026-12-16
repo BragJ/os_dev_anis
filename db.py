@@ -836,15 +836,14 @@ class AnisDB:
                 conn.close()
 
     # --- Step 3 API helpers -------------------------------------------
-    def list_runs(
+    def _build_runs_where(
         self,
-        limit: int = 200,
         category: str | None = None,
         start_ms: int | None = None,
         end_ms: int | None = None,
-    ) -> list[dict]:
+        keyword: str | None = None,
+    ) -> tuple[str, list]:
         condition = _RUN_FILTERS.get((category or "").strip().upper())
-        sql = "SELECT * FROM runs"
         clauses: list[str] = []
         params: list = []
         if condition:
@@ -855,25 +854,129 @@ class AnisDB:
         if end_ms is not None:
             clauses.append("COALESCE(t0_ms, created_ms) <= ?")
             params.append(int(end_ms))
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
+        text = (keyword or "").strip()
+        if text:
+            like = "%" + text + "%"
+            run_like = "%" + text.lstrip("#") + "%"
+            clauses.append(
+                "(CAST(run_no AS TEXT) LIKE ? OR COALESCE(proposal_id, '') LIKE ? "
+                "OR COALESCE(user_id, '') LIKE ? OR COALESCE(exp_desc, '') LIKE ? "
+                "OR COALESCE(sample_no, '') LIKE ?)"
+            )
+            params.extend([run_like, like, like, like, like])
+        if not clauses:
+            return "", params
+        return " WHERE " + " AND ".join(clauses), params
+
+    @staticmethod
+    def _normalize_run_row(row: dict) -> dict:
+        record_classification = row.get("classification")
+        display_status = _display_run_status(row)
+        # 台账对外只暴露两种状态；内部正式/调试分类转换为布尔标志供前端统计。
+        row["is_debug"] = bool(
+            record_classification and record_classification != STATUS_FORMAL
+        )
+        row["is_formal"] = record_classification == STATUS_FORMAL
+        row["status"] = display_status
+        row["classification"] = display_status
+        return row
+
+    def list_runs(
+        self,
+        limit: int = 200,
+        category: str | None = None,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
+        keyword: str | None = None,
+    ) -> list[dict]:
+        where_sql, params = self._build_runs_where(
+            category=category,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            keyword=keyword,
+        )
+        sql = "SELECT * FROM runs" + where_sql
         sql += " ORDER BY id DESC LIMIT ?"
         params.append(int(limit))
         with self._lock:
             conn = self._connect()
             try:
                 rows = [dict(row) for row in conn.execute(sql, tuple(params))]
-                for row in rows:
-                    record_classification = row.get("classification")
-                    display_status = _display_run_status(row)
-                    # 台账对外只暴露两种状态；内部正式/调试分类转换为布尔标志供前端统计。
-                    row["is_debug"] = bool(
-                        record_classification and record_classification != STATUS_FORMAL
+                return [self._normalize_run_row(row) for row in rows]
+            finally:
+                conn.close()
+
+    def count_runs(
+        self,
+        category: str | None = None,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
+        keyword: str | None = None,
+    ) -> int:
+        where_sql, params = self._build_runs_where(
+            category=category,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            keyword=keyword,
+        )
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM runs" + where_sql, tuple(params)
+                ).fetchone()
+                return int(row["n"])
+            finally:
+                conn.close()
+
+    def list_runs_paged(
+        self,
+        page: int = 1,
+        page_size: int = 20,
+        category: str | None = None,
+        keyword: str | None = None,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
+    ) -> dict:
+        page = max(1, int(page))
+        page_size = max(10, min(int(page_size), 200))
+        where_sql, params = self._build_runs_where(
+            category=category,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            keyword=keyword,
+        )
+        with self._lock:
+            conn = self._connect()
+            try:
+                total = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM runs" + where_sql, tuple(params)
+                    ).fetchone()["n"]
+                )
+                total_pages = max(1, (total + page_size - 1) // page_size)
+                if page > total_pages:
+                    page = total_pages
+                offset = (page - 1) * page_size
+                rows = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM runs" + where_sql
+                        + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                        tuple(params) + (page_size, offset),
                     )
-                    row["is_formal"] = record_classification == STATUS_FORMAL
-                    row["status"] = display_status
-                    row["classification"] = display_status
-                return rows
+                ]
+                all_total = int(
+                    conn.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"]
+                )
+                return {
+                    "items": [self._normalize_run_row(row) for row in rows],
+                    "total": total,
+                    "page": page,
+                    "page_size": page_size,
+                    "total_pages": total_pages,
+                    "all_total": all_total,
+                }
             finally:
                 conn.close()
 

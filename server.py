@@ -1101,10 +1101,34 @@ def api_admin_delete_user(user_id: int, user: dict = Depends(require_admin)):
 
 @app.get("/api/runs")
 def api_runs(
-    limit: int = Query(default=200, ge=1, le=2000),
+    limit: int | None = Query(default=None, ge=1, le=2000),
     category: str | None = Query(default=None),
+    keyword: str | None = Query(default=None, max_length=200),
+    page: int = Query(default=1, ge=1),
+    page_size: int | None = Query(default=None, ge=10, le=200),
 ):
-    return {"ok": True, "items": STATE.db.list_runs(limit=limit, category=category)}
+    if page_size is None and limit is not None:
+        items = STATE.db.list_runs(
+            limit=limit, category=category, keyword=keyword
+        )
+        filtered_total = STATE.db.count_runs(category=category, keyword=keyword)
+        all_total = STATE.db.count_runs()
+        return {
+            "ok": True,
+            "items": items,
+            "total": filtered_total,
+            "page": 1,
+            "page_size": limit,
+            "total_pages": max(1, (filtered_total + limit - 1) // limit),
+            "all_total": all_total,
+        }
+    result = STATE.db.list_runs_paged(
+        page=page,
+        page_size=page_size or 20,
+        category=category,
+        keyword=keyword,
+    )
+    return {"ok": True, **result}
 
 
 @app.get("/api/logs")
