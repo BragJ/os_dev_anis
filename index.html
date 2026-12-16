@@ -42,7 +42,7 @@
 <body class="bg-[#090d16] text-slate-100 min-h-screen flex flex-col antialiased selection:bg-sky-500 selection:text-white">
 
   <!-- ================= 顶部全局状态栏 ================= -->
-  <header class="h-16 bg-[#0f172a]/95 backdrop-blur-md border-b border-slate-800 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-40">
+  <header id="appHeader" class="h-16 bg-[#0f172a]/95 backdrop-blur-md border-b border-slate-800 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-40" style="display:none">
     <div class="flex items-center gap-3 min-w-0">
       <div class="w-9 h-9 shrink-0 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center text-white font-bold shadow-lg shadow-orange-500/20">
         <i class="ph ph-crosshair text-xl"></i>
@@ -77,20 +77,19 @@
         <div id="liveDate" class="text-slate-400 text-xs">YYYY-MM-DD</div>
       </div>
 
-      <!-- 当前登录身份 / 登录注册入口 -->
+      <!-- 当前登录身份 / 退出登录入口 -->
       <div id="authCapsule" class="flex items-center gap-2 pl-3 border-l border-slate-800">
-        <span class="px-2 py-1 rounded text-xs font-mono bg-slate-900 text-slate-300 border border-slate-700">当前：只读访客 (Viewer)</span>
-        <button type="button" onclick="openAuthModal('login')" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-all">登录 / 注册</button>
+        <span class="px-2 py-1 rounded text-xs font-mono bg-slate-900 text-slate-300 border border-slate-700">未登录</span>
       </div>
     </div>
   </header>
 
-  <div id="readonlyNotice" class="hidden bg-amber-500/10 border-b border-amber-500/30 text-amber-200 px-6 py-2 text-xs font-medium">
-    当前处于只读观察模式（仅可监控、查询束流时间与导出报表，核签与配置已锁定）
+  <div id="userPermissionNotice" class="hidden bg-amber-500/10 border-b border-amber-500/30 text-amber-200 px-6 py-2 text-xs font-medium">
+    当前账号为普通用户（可查看监控、台账、归档及导出数据；核签与配置需值班员或管理员）
   </div>
 
   <!-- ================= 置顶：当前 Run 工况横幅 ================= -->
-  <div id="stateBanner" class="bg-slate-900/90 border-b border-slate-800 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-all">
+  <div id="stateBanner" class="bg-slate-900/90 border-b border-slate-800 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-all" style="display:none">
     <div class="flex items-center gap-3">
       <span id="stateBadge" class="px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1.5">
         <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
@@ -106,7 +105,7 @@
   </div>
 
   <!-- ================= 主工作台：左侧扁平 Tab 导航 + 右侧全宽工作区（消除宽屏左右留白） ================= -->
-  <div class="flex-1 flex flex-col lg:flex-row w-full min-h-0">
+  <div id="mainWorkspace" class="flex flex-1 flex-col lg:flex-row w-full min-h-0" style="display:none">
 
     <!-- 左侧扁平 Tab 导航栏 -->
     <aside id="mainNavSidebar" class="w-full lg:w-56 shrink-0 bg-[#0b111e] border-b lg:border-b-0 lg:border-r border-slate-800 p-3 flex flex-row lg:flex-col justify-between gap-2">
@@ -848,15 +847,19 @@
     </main>
   </div>
 
-  <!-- ================= 登录 / 注册模态弹窗 ================= -->
-  <div id="authModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+  <!-- ================= 强制登录 / 注册申请入口（唯一可见入口） ================= -->
+  <div id="authModal" class="fixed inset-0 z-50 flex items-center justify-center bg-[#090d16]/95 backdrop-blur-md p-4" style="display:none">
     <div class="w-full max-w-md bg-[#0e1626] border border-slate-700 rounded-2xl shadow-2xl p-5 space-y-4">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h2 class="font-bold text-lg text-white">ANIS 账号</h2>
-          <p class="text-xs text-slate-400 mt-0.5">注册后默认只读，值班员权限需管理员审批</p>
+          <div class="flex items-center gap-2">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center text-white font-bold">
+              <i class="ph ph-crosshair text-lg"></i>
+            </div>
+            <h2 class="font-bold text-lg text-white">ANIS · BL11 登录 / 注册申请</h2>
+          </div>
+          <p class="text-xs text-slate-400 mt-1.5">所有监控面板、台账、归档与数据下载均需登录后访问</p>
         </div>
-        <button type="button" onclick="closeAuthModal()" class="w-8 h-8 rounded-lg bg-slate-900 text-slate-400 hover:text-white border border-slate-700 flex items-center justify-center">×</button>
       </div>
       <div class="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-950 border border-slate-800">
         <button type="button" id="authTabLogin" onclick="switchAuthMode('login')" class="px-3 py-2 rounded-md text-xs font-semibold transition-all">登录</button>
@@ -889,7 +892,7 @@
         </label>
         <label class="flex items-start gap-2 text-xs text-slate-300 leading-relaxed">
           <input id="registerRequestOperator" type="checkbox" class="mt-0.5 accent-sky-500">
-          <span>同时申请开通值班员 (Operator) 核签权限（需管理员审批，注册后立即可只读查阅）</span>
+          <span>同时申请开通值班员 (Operator) 核签权限（需管理员审批，注册登录后可立即查看全部监控与台账）</span>
         </label>
         <p id="registerHint" class="hidden text-xs text-rose-300"></p>
         <button type="submit" class="w-full px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-all">提交注册</button>
@@ -988,11 +991,13 @@
     let authToken = null;
     let authMode = 'login';
     let adminUsers = [];
+    let pollTimer = null;
+    let clockTimer = null;
 
     const ROLE_LABELS = {
       admin: '管理员 Admin',
       operator: '值班员 Operator',
-      viewer: '只读用户 Viewer'
+      viewer: '普通用户 Viewer'
     };
 
     function readStoredAuth() {
@@ -1033,10 +1038,8 @@
           detail = body.detail || body.error || '';
         } catch (e) {}
         if (resp.status === 401) {
-          saveAuth(null, null);
-          applyRolePermissions();
+          handleSessionExpired();
           showToast('登录状态已失效，请重新登录');
-          openAuthModal('login');
         } else {
           showToast('权限不足：' + (detail || '当前账号没有执行该操作的权限'));
         }
@@ -1046,20 +1049,87 @@
 
     const $ = (id) => document.getElementById(id);
 
-    window.onload = function () {
+    window.onload = async function () {
       readStoredAuth();
+      if (!authToken) {
+        showLoginGate();
+        return;
+      }
+      try {
+        const resp = await fetch('/api/auth/me', {
+          cache: 'no-store',
+          headers: authHeaders()
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (!data || !data.user) throw new Error('无效的登录会话');
+        saveAuth(authToken, data.user);
+        showAuthenticatedApp();
+      } catch (err) {
+        saveAuth(null, null);
+        showLoginGate();
+      }
+    };
+
+    function showLoginGate() {
+      stopRealtimePolling();
+      MODE = 'offline';
+      const header = $('appHeader');
+      const banner = $('stateBanner');
+      const workspace = $('mainWorkspace');
+      const notice = $('userPermissionNotice');
+      if (header) header.style.display = 'none';
+      if (banner) banner.style.display = 'none';
+      if (workspace) workspace.style.display = 'none';
+      if (notice) notice.classList.add('hidden');
+      const modal = $('authModal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        modal.style.display = 'flex';
+      }
+      switchAuthMode('login');
+    }
+
+    function showAuthenticatedApp() {
+      const header = $('appHeader');
+      const banner = $('stateBanner');
+      const workspace = $('mainWorkspace');
+      if (header) header.style.display = '';
+      if (banner) banner.style.display = '';
+      if (workspace) workspace.style.display = '';
+      const modal = $('authModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        modal.style.display = 'none';
+      }
       renderAuthState();
       applyRolePermissions();
       initClock();
       initBeamTimeInputs();
+      renderStaffSelectors();
       loadBeamTimeHistory();
       loadDailyArchives();
-      renderStaffSelectors();
       renderRunTable();
       pollState();
-      setInterval(pollState, POLL_MS);
-      refreshCurrentUser();
-    };
+      if (!pollTimer) pollTimer = setInterval(pollState, POLL_MS);
+    }
+
+    function stopRealtimePolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      pollsInFlight = false;
+    }
+
+    function handleSessionExpired() {
+      saveAuth(null, null);
+      adminUsers = [];
+      renderAuthState();
+      showLoginGate();
+    }
 
     // ================= 左侧一级 Tab 切换 =================
     function switchMainTab(tab) {
@@ -1112,7 +1182,7 @@
     }
 
     function roleLabel(role) {
-      return ROLE_LABELS[role] || '只读用户 Viewer';
+      return ROLE_LABELS[role] || '普通用户 Viewer';
     }
 
     function isPrivileged() {
@@ -1128,8 +1198,7 @@
       if (!capsule) return;
       if (!authUser) {
         capsule.innerHTML = `
-          <span class="px-2 py-1 rounded text-xs font-mono bg-slate-900 text-slate-300 border border-slate-700">当前：只读访客 (Viewer)</span>
-          <button type="button" onclick="openAuthModal('login')" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-all">登录 / 注册</button>
+          <span class="px-2 py-1 rounded text-xs font-mono bg-slate-900 text-slate-300 border border-slate-700">未登录</span>
         `;
         return;
       }
@@ -1148,7 +1217,7 @@
 
     function applyRolePermissions() {
       const readonly = !isPrivileged();
-      const notice = $('readonlyNotice');
+      const notice = $('userPermissionNotice');
       if (notice) notice.classList.toggle('hidden', !readonly);
 
       document.querySelectorAll('.staff-edit-control').forEach((el) => {
@@ -1172,23 +1241,6 @@
       const badge = $('navBadgePendingUsers');
       if (badge) badge.innerText = pending + ' 待批';
       if (isAdmin()) loadAdminUsers().catch(() => {});
-    }
-
-    function openAuthModal(mode) {
-      switchAuthMode(mode || 'login');
-      const modal = $('authModal');
-      if (modal) {
-        modal.classList.remove('hidden');
-        modal.classList.add('flex');
-      }
-    }
-
-    function closeAuthModal() {
-      const modal = $('authModal');
-      if (modal) {
-        modal.classList.add('hidden');
-        modal.classList.remove('flex');
-      }
     }
 
     function switchAuthMode(mode) {
@@ -1231,11 +1283,8 @@
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
         saveAuth(data.token, data.user);
-        renderAuthState();
-        applyRolePermissions();
-        closeAuthModal();
+        showAuthenticatedApp();
         showToast('欢迎，' + (data.user.real_name || data.user.username));
-        loadRuns().catch(() => {});
       } catch (err) {
         authHint('loginHint', '登录失败：' + err.message);
       } finally {
@@ -1271,11 +1320,8 @@
         const loginData = await loginResp.json().catch(() => ({}));
         if (!loginResp.ok) throw new Error(loginData.detail || '注册成功，但自动登录失败，请手动登录');
         saveAuth(loginData.token, loginData.user);
-        renderAuthState();
-        applyRolePermissions();
-        closeAuthModal();
+        showAuthenticatedApp();
         showToast(payload.request_operator ? '注册成功，已自动登录；值班员权限待管理员审批' : '注册成功，已自动登录');
-        loadRuns().catch(() => {});
       } catch (err) {
         authHint('registerHint', '注册失败：' + err.message);
       } finally {
@@ -1286,16 +1332,16 @@
     function handleLogout() {
       saveAuth(null, null);
       adminUsers = [];
+      liveState = null;
+      MODE = 'offline';
+      if ($('loginPassword')) $('loginPassword').value = '';
       renderAuthState();
-      applyRolePermissions();
-      renderStaffSelectors();
-      renderRunTable();
-      closeAuthModal();
-      showToast('已退出登录，当前为只读访客');
+      showLoginGate();
+      showToast('已退出登录，请重新登录');
     }
 
     function openChangePasswordModal() {
-      if (!authUser) { showToast('请先登录'); openAuthModal('login'); return; }
+      if (!authUser) { showToast('请先登录'); showLoginGate(); return; }
       const modal = $('changePasswordModal');
       if (!modal) return;
       $('changeOldPassword').value = '';
@@ -1351,7 +1397,10 @@
       if (!authToken) return;
       try {
         const resp = await authFetch('/api/auth/me');
-        if (!resp.ok) return;
+        if (!resp.ok) {
+          if (resp.status === 401) handleSessionExpired();
+          return;
+        }
         const data = await resp.json();
         saveAuth(authToken, data.user);
         renderAuthState();
@@ -1491,12 +1540,13 @@
     }
 
     function initClock() {
+      if (clockTimer) return;
       const tick = () => {
         const now = new Date();
         $('liveClock').innerText = now.toTimeString().split(' ')[0];
         $('liveDate').innerText = now.toISOString().split('T')[0];
       };
-      setInterval(tick, 1000);
+      clockTimer = setInterval(tick, 1000);
       tick();
     }
 
@@ -1522,16 +1572,25 @@
     }
 
     async function pollState() {
+      if (!authToken) {
+        showLoginGate();
+        return;
+      }
       if (pollsInFlight) return;
       pollsInFlight = true;
       try {
-        const resp = await fetch('/api/state', { cache: 'no-store' });
+        const resp = await authFetch('/api/state', { cache: 'no-store' });
+        if (resp.status === 401) {
+          handleSessionExpired();
+          return;
+        }
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         liveState = await resp.json();
         applyLiveState(liveState);
         setMode('live');
         await Promise.all([loadRuns(), loadLogs()]);
       } catch (err) {
+        if (!authToken) return;
         setMode('offline', '无法访问 /api/state');
       } finally {
         pollsInFlight = false;
@@ -1865,7 +1924,7 @@
       const label = $('btLabelInput').value.trim();
       try {
         const url = `/api/beam-time?start=${encodeURIComponent(startUtc)}&end=${encodeURIComponent(endUtc)}&label=${encodeURIComponent(label)}`;
-        const resp = await fetch(url, { cache: 'no-store' });
+        const resp = await authFetch(url, { cache: 'no-store' });
         if (!resp.ok) {
           const errText = await resp.text();
           throw new Error(`HTTP ${resp.status}: ${errText || '接口未就绪'}`);
@@ -2004,7 +2063,7 @@
       const validItems = prepared.filter(x => !x.error);
 
       try {
-        const resp = await fetch('/api/beam-time/batch', {
+        const resp = await authFetch('/api/beam-time/batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2024,7 +2083,7 @@
           (data.items || []).forEach(res => resultMap.set(res.index, res));
         } else {
           for (const item of validItems) {
-            const r = await fetch(`/api/beam-time?start=${encodeURIComponent(item.start_utc)}&end=${encodeURIComponent(item.end_utc)}`, { cache: 'no-store' });
+            const r = await authFetch(`/api/beam-time?start=${encodeURIComponent(item.start_utc)}&end=${encodeURIComponent(item.end_utc)}`, { cache: 'no-store' });
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             const d = await r.json();
             resultMap.set(item.index, {
@@ -2222,7 +2281,7 @@
       const tbody = $('btHistoryTableBody');
       if (!tbody) return;
       try {
-        const resp = await fetch('/api/beam-time/history?limit=200', { cache: 'no-store' });
+        const resp = await authFetch('/api/beam-time/history?limit=200', { cache: 'no-store' });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         renderBeamTimeHistoryRows(data.items || []);
@@ -2377,7 +2436,7 @@
       if (runFilter) params.push('category=' + encodeURIComponent(runFilter));
       if (runKeyword) params.push('keyword=' + encodeURIComponent(runKeyword));
       const url = '/api/runs?' + params.join('&');
-      const resp = await fetch(url, { cache: 'no-store' });
+      const resp = await authFetch(url, { cache: 'no-store' });
       if (!resp.ok) return;
       const data = await resp.json();
       runPage = Number(data.page || 1);
@@ -2467,7 +2526,7 @@
 
     async function loadLogs() {
       const url = '/api/logs?limit=200' + (logFilter ? ('&category=' + encodeURIComponent(logFilter)) : '');
-      const resp = await fetch(url, { cache: 'no-store' });
+      const resp = await authFetch(url, { cache: 'no-store' });
       if (!resp.ok) return;
       const data = await resp.json();
       renderLogRows(data.items || [], { force: logResetToTop });
@@ -2843,7 +2902,7 @@
               <div class="flex flex-wrap items-center justify-end gap-1.5">
                 ${Number(u.upgrade_requested || 0) === 1 ? `<button onclick="adminApproveOperator(${u.id})" class="px-2 py-1 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 text-[11px] font-semibold hover:bg-amber-500/30">批准为值班员</button>` : ''}
                 <button onclick="adminSetRole(${u.id}, 'operator')" class="px-2 py-1 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-600/40 text-[11px] hover:bg-emerald-500/25">设为值班员</button>
-                <button onclick="adminSetRole(${u.id}, 'viewer')" class="px-2 py-1 rounded bg-sky-500/15 text-sky-300 border border-sky-600/40 text-[11px] hover:bg-sky-500/25">设为只读</button>
+                <button onclick="adminSetRole(${u.id}, 'viewer')" class="px-2 py-1 rounded bg-sky-500/15 text-sky-300 border border-sky-600/40 text-[11px] hover:bg-sky-500/25">设为普通用户</button>
                 <button onclick="adminSetRole(${u.id}, 'admin')" class="px-2 py-1 rounded bg-amber-500/15 text-amber-300 border border-amber-600/40 text-[11px] hover:bg-amber-500/25">设为管理员</button>
                 <button onclick="adminOpenResetPassword(${u.id})" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-600/40 text-[11px] hover:bg-indigo-500/25">重置密码</button>
                 <button onclick="adminToggleStatus(${u.id}, '${status}')" ${disableDisabled ? 'disabled title="管理员不能禁用自己"' : ''} class="px-2 py-1 rounded bg-slate-900 border text-[11px] ${disableClass} ${disableDisabled ? 'opacity-40 cursor-not-allowed' : ''}">${disableText}</button>

@@ -897,14 +897,14 @@ def current_user_required(user: dict | None = Depends(current_user_optional)) ->
     return user
 
 
-def require_operator(user: dict | None = Depends(current_user_optional)) -> dict:
-    if user is None or user.get("role") not in ("operator", "admin"):
+def require_operator(user: dict = Depends(current_user_required)) -> dict:
+    if user.get("role") not in ("operator", "admin"):
         raise HTTPException(status_code=403, detail="需要值班员或管理员权限")
     return user
 
 
-def require_admin(user: dict | None = Depends(current_user_optional)) -> dict:
-    if user is None or user.get("role") != "admin":
+def require_admin(user: dict = Depends(current_user_required)) -> dict:
+    if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return user
 
@@ -953,7 +953,7 @@ def index():
 
 
 @app.get("/api/state")
-def api_state():
+def api_state(user: dict = Depends(current_user_required)):
     return STATE.build_state()
 
 
@@ -1106,6 +1106,7 @@ def api_runs(
     keyword: str | None = Query(default=None, max_length=200),
     page: int = Query(default=1, ge=1),
     page_size: int | None = Query(default=None, ge=10, le=200),
+    user: dict = Depends(current_user_required),
 ):
     if page_size is None and limit is not None:
         items = STATE.db.list_runs(
@@ -1135,6 +1136,7 @@ def api_runs(
 def api_logs(
     limit: int = Query(default=200, ge=1, le=2000),
     category: str | None = Query(default=None),
+    user: dict = Depends(current_user_required),
 ):
     items = filter_audit_logs(STATE.db.list_logs(limit=limit, category=category))
     for item in items:
@@ -1184,6 +1186,7 @@ def api_beam_time(
     start: str | None = Query(default=None, max_length=64),
     end: str | None = Query(default=None, max_length=64),
     label: str | None = Query(default=None, max_length=200),
+    user: dict = Depends(current_user_required),
 ):
     try:
         result = BEAMTIME.query_range(start, end)
@@ -1204,7 +1207,10 @@ def api_beam_time(
 
 
 @app.post("/api/beam-time/batch")
-def api_beam_time_batch(payload: BeamTimeBatchPayload):
+def api_beam_time_batch(
+    payload: BeamTimeBatchPayload,
+    user: dict = Depends(current_user_required),
+):
     batch_items = [
         {**item.model_dump(), "label": (item.label or "").strip() or "--"}
         for item in payload.items
@@ -1237,12 +1243,18 @@ def api_beam_time_batch(payload: BeamTimeBatchPayload):
 
 
 @app.get("/api/beam-time/history")
-def api_beam_time_history(limit: int = Query(default=200, ge=1, le=5000)):
+def api_beam_time_history(
+    limit: int = Query(default=200, ge=1, le=5000),
+    user: dict = Depends(current_user_required),
+):
     return {"ok": True, "items": STATE.db.list_beam_time_history(limit=limit)}
 
 
 @app.get("/api/beam-time/history/export")
-def api_beam_time_history_export(limit: int = Query(default=5000, ge=1, le=5000)):
+def api_beam_time_history_export(
+    limit: int = Query(default=5000, ge=1, le=5000),
+    user: dict = Depends(current_user_required),
+):
     os.makedirs(EXPORT_DIR, exist_ok=True)
     rows = STATE.db.list_beam_time_history(limit=limit)
     path = os.path.join(
@@ -1287,6 +1299,7 @@ def api_export_csv(
     category: str | None = Query(default=None),
     start_time: str | None = Query(default=None),
     end_time: str | None = Query(default=None),
+    user: dict = Depends(current_user_required),
 ):
     os.makedirs(EXPORT_DIR, exist_ok=True)
     start_ms = parse_beijing_time_ms(start_time)
@@ -1317,6 +1330,7 @@ def api_export_log(
     category: str | None = Query(default=None),
     start_time: str | None = Query(default=None),
     end_time: str | None = Query(default=None),
+    user: dict = Depends(current_user_required),
 ):
     os.makedirs(EXPORT_DIR, exist_ok=True)
     start_ms = parse_beijing_time_ms(start_time)
@@ -1347,7 +1361,7 @@ def api_export_log(
 
 
 @app.get("/api/daily-archives")
-def api_daily_archives():
+def api_daily_archives(user: dict = Depends(current_user_required)):
     return list_daily_archives()
 
 
@@ -1355,12 +1369,16 @@ def api_daily_archives():
 def api_daily_archives_refresh(
     days: int = Query(default=DAILY_ARCHIVE_BACKFILL_DAYS, ge=1, le=31),
     force: bool = Query(default=False),
+    user: dict = Depends(current_user_required),
 ):
     return backfill_daily_archives(days=days, force=force)
 
 
 @app.get("/api/daily-archives/download")
-def api_daily_archives_download(filename: str = Query(..., max_length=255)):
+def api_daily_archives_download(
+    filename: str = Query(..., max_length=255),
+    user: dict = Depends(current_user_required),
+):
     if not filename or not DAILY_ARCHIVE_NAME_PATTERN.match(filename):
         raise HTTPException(status_code=400, detail="非法归档文件名")
     if os.path.basename(filename) != filename:
@@ -1380,7 +1398,7 @@ def api_daily_archives_download(filename: str = Query(..., max_length=255)):
 
 
 @app.get("/api/health")
-def api_health():
+def api_health(user: dict = Depends(current_user_required)):
     return {
         "ok": True,
         "port": PORT,
