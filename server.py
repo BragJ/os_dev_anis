@@ -18,7 +18,8 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -73,6 +74,17 @@ from recorder import (
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 INDEX_FILE = os.path.join(PROJECT_DIR, "index.html")
 EXPORT_DIR = os.path.join(PROJECT_DIR, "data", "exports")
+DAILY_ARCHIVE_DIR = os.path.join(PROJECT_DIR, "daily_archives")
+DAILY_ARCHIVE_HOUR = 8
+DAILY_ARCHIVE_BACKFILL_DAYS = 7
+DAILY_ARCHIVE_FILENAME_CSV = "ANIS_台账_%s_08h-08h.csv"
+DAILY_ARCHIVE_FILENAME_LOG = "ANIS_审计日志_%s_08h-08h.log"
+DAILY_ARCHIVE_NAME_PATTERN = re.compile(
+    r"^ANIS_(?:台账|审计日志)_\d{4}-\d{2}-\d{2}_08h-08h\.(?:csv|log)$"
+)
+_DAILY_ARCHIVE_LOCK = threading.Lock()
+_DAILY_ARCHIVE_STOP = threading.Event()
+_DAILY_ARCHIVE_THREAD: threading.Thread | None = None
 HOST = "0.0.0.0"
 PORT = 8011
 
@@ -318,6 +330,307 @@ def export_filename_suffix(start_ms: int | None, end_ms: int | None) -> str:
             return "any"
         return datetime.fromtimestamp(value / 1000.0, tz=BEIJING_TZ).strftime("%Y%m%d%H%M%S")
     return "_" + part(start_ms) + "-" + part(end_ms)
+
+
+def format_csv_row(row: dict) -> list:
+    values = []
+    for key, _ in CSV_COLUMNS:
+        value = row.get(key)
+        if key in ("door_open_ms", "door_close_ms"):
+            value = format_export_time_full(value)
+            if value == "":
+                value = "--"
+        elif key in ("t0_ms", "t1_ms"):
+            value = format_export_time_full(value)
+        elif key.endswith("_ms"):
+            value = ms_to_text(value)
+        elif key in ("status", "classification"):
+            value = row.get("status") or row.get("classification")
+        values.append("" if value is None else value)
+    return values
+
+
+def write_runs_csv(path: str, rows: list[dict]) -> None:
+    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([title for _, title in CSV_COLUMNS])
+        for row in rows:
+            writer.writerow(format_csv_row(row))
+
+
+def write_audit_log_file(
+    path: str,
+    rows: list[dict],
+    *,
+    generated_at: datetime,
+    filter_label: str,
+) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "# ANIS BL11 审计日志导出 | 北京时间 (UTC+8) | 生成于 %s | %s\n"
+            % (generated_at.strftime("%Y-%m-%d %H:%M:%S"), filter_label)
+        )
+        handle.write("# 格式: [北京时间] [分类] 事件正文（与前端时间轴一致，最新置顶）\n")
+        for row in rows:
+            handle.write(format_audit_log_line(row) + "\n")
+
+
+def beijing_now() -> datetime:
+    return datetime.now(BEIJING_TZ)
+
+
+def latest_completed_run_date(now: datetime | None = None) -> date:
+    """返回最近一个已经结束（越过次日 08:00）的运行日。"""
+    moment = now or beijing_now()
+    today = moment.date()
+    cutoff = moment.replace(hour=DAILY_ARCHIVE_HOUR, minute=0, second=0, microsecond=0)
+    if moment >= cutoff:
+        return today - timedelta(days=1)
+    return today - timedelta(days=2)
+
+
+def run_day_window_ms(run_date: date) -> tuple[int, int, int]:
+    """运行日区间 [当日 08:00, 次日 08:00)，返回起止毫秒与闭区间末尾毫秒。"""
+    start_dt = datetime(
+        run_date.year, run_date.month, run_date.day, DAILY_ARCHIVE_HOUR, 0, 0,
+        tzinfo=BEIJING_TZ,
+    )
+    next_date = run_date + timedelta(days=1)
+    end_dt = datetime(
+        next_date.year, next_date.month, next_date.day, DAILY_ARCHIVE_HOUR, 0, 0,
+        tzinfo=BEIJING_TZ,
+    )
+    start_ms = int(start_dt.timestamp() * 1000)
+    end_excl_ms = int(end_dt.timestamp() * 1000)
+    return start_ms, end_excl_ms, end_excl_ms - 1
+
+
+def daily_archive_filenames(run_date: date) -> tuple[str, str]:
+    label = run_date.isoformat()
+    return (
+        DAILY_ARCHIVE_FILENAME_CSV % label,
+        DAILY_ARCHIVE_FILENAME_LOG % label,
+    )
+
+
+def daily_archive_period_label(run_date: date) -> str:
+    next_date = run_date + timedelta(days=1)
+    return "%s 08:00:00 ~ %s 08:00:00" % (
+        run_date.isoformat(),
+        next_date.isoformat(),
+    )
+
+
+def _count_csv_records(path: str) -> int:
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.reader(handle)
+            rows = sum(1 for _ in reader)
+        return max(rows - 1, 0)
+    except OSError:
+        return 0
+
+
+def _count_log_records(path: str) -> int:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return sum(
+                1 for line in handle
+                if line.strip() and not line.lstrip().startswith("#")
+            )
+    except OSError:
+        return 0
+
+
+def generate_daily_archive(
+    run_date: date,
+    *,
+    force: bool = False,
+    now: datetime | None = None,
+) -> dict:
+    """生成指定运行日（08:00~次日08:00）的台账 CSV 与审计日志 .log。"""
+    with _DAILY_ARCHIVE_LOCK:
+        os.makedirs(DAILY_ARCHIVE_DIR, exist_ok=True)
+        csv_name, log_name = daily_archive_filenames(run_date)
+        csv_path = os.path.join(DAILY_ARCHIVE_DIR, csv_name)
+        log_path = os.path.join(DAILY_ARCHIVE_DIR, log_name)
+        if not force and os.path.isfile(csv_path) and os.path.isfile(log_path):
+            return {
+                "run_date": run_date.isoformat(),
+                "status": "skipped",
+                "reason": "already_exists",
+                "csv_filename": csv_name,
+                "log_filename": log_name,
+            }
+
+        start_ms, _end_excl_ms, end_inclusive_ms = run_day_window_ms(run_date)
+        raw_logs = STATE.db.list_logs(
+            limit=100000, start_ms=start_ms, end_ms=end_inclusive_ms
+        )
+        runs = STATE.db.list_runs(
+            limit=100000, start_ms=start_ms, end_ms=end_inclusive_ms
+        )
+        if not runs and not raw_logs:
+            return {
+                "run_date": run_date.isoformat(),
+                "status": "skipped",
+                "reason": "no_data",
+                "csv_filename": None,
+                "log_filename": None,
+            }
+
+        logs = filter_audit_logs(raw_logs)
+        generated_at = now or beijing_now()
+        write_runs_csv(csv_path, runs)
+        write_audit_log_file(
+            log_path,
+            logs,
+            generated_at=generated_at,
+            filter_label="运行日=%s | 时间范围(北京时间)=%s"
+            % (run_date.isoformat(), daily_archive_period_label(run_date)),
+        )
+        return {
+            "run_date": run_date.isoformat(),
+            "status": "generated",
+            "runs_count": len(runs),
+            "logs_count": len(logs),
+            "csv_filename": csv_name,
+            "log_filename": log_name,
+        }
+
+
+def backfill_daily_archives(
+    days: int = DAILY_ARCHIVE_BACKFILL_DAYS,
+    *,
+    force: bool = False,
+    now: datetime | None = None,
+) -> dict:
+    """补齐最近 N 个已结束运行日中缺失的归档文件。"""
+    days = max(1, min(int(days), 31))
+    latest = latest_completed_run_date(now)
+    results = []
+    for offset in range(days):
+        run_date = latest - timedelta(days=offset)
+        try:
+            results.append(generate_daily_archive(run_date, force=force, now=now))
+        except Exception as exc:  # noqa: BLE001 - 单个日期失败不影响其余归档
+            print("生成每日归档失败 %s：%s" % (run_date, exc), file=sys.stderr)
+            results.append(
+                {
+                    "run_date": run_date.isoformat(),
+                    "status": "error",
+                    "error": str(exc),
+                }
+            )
+    generated = [r for r in results if r.get("status") == "generated"]
+    return {
+        "ok": True,
+        "days": days,
+        "generated": len(generated),
+        "generated_items": generated,
+        "items": results,
+    }
+
+
+def list_daily_archives() -> dict:
+    os.makedirs(DAILY_ARCHIVE_DIR, exist_ok=True)
+    by_date: dict[str, dict] = {}
+    for name in os.listdir(DAILY_ARCHIVE_DIR):
+        if not DAILY_ARCHIVE_NAME_PATTERN.match(name):
+            continue
+        path = os.path.join(DAILY_ARCHIVE_DIR, name)
+        if not os.path.isfile(path):
+            continue
+        match = re.match(
+            r"^ANIS_(?:台账|审计日志)_(\d{4}-\d{2}-\d{2})_08h-08h\.(csv|log)$",
+            name,
+        )
+        if not match:
+            continue
+        run_label, kind = match.groups()
+        try:
+            run_date = date.fromisoformat(run_label)
+        except ValueError:
+            continue
+        entry = by_date.setdefault(
+            run_label,
+            {
+                "run_date": run_label,
+                "period_label": daily_archive_period_label(run_date),
+                "period_note": "%s 08:00 ~ 次日 08:00" % run_label,
+                "runs_count": 0,
+                "logs_count": 0,
+                "csv_filename": None,
+                "log_filename": None,
+                "csv_size": 0,
+                "log_size": 0,
+                "csv_download_url": None,
+                "log_download_url": None,
+            },
+        )
+        size = os.path.getsize(path)
+        if kind == "csv":
+            entry["csv_filename"] = name
+            entry["csv_size"] = size
+            entry["runs_count"] = _count_csv_records(path)
+            entry["csv_download_url"] = "/api/daily-archives/download?filename=" + quote(name)
+        else:
+            entry["log_filename"] = name
+            entry["log_size"] = size
+            entry["logs_count"] = _count_log_records(path)
+            entry["log_download_url"] = "/api/daily-archives/download?filename=" + quote(name)
+    items = sorted(by_date.values(), key=lambda item: item["run_date"], reverse=True)
+    return {"ok": True, "count": len(items), "items": items}
+
+
+def seconds_until_next_daily_archive(now: datetime | None = None) -> float:
+    moment = now or beijing_now()
+    target = moment.replace(
+        hour=DAILY_ARCHIVE_HOUR, minute=0, second=5, microsecond=0
+    )
+    if moment >= target:
+        target += timedelta(days=1)
+    return max(0.0, (target - moment).total_seconds())
+
+
+def _daily_archive_loop(stop_event: threading.Event) -> None:
+    while not stop_event.is_set():
+        wait_seconds = seconds_until_next_daily_archive()
+        if stop_event.wait(wait_seconds):
+            break
+        now = beijing_now()
+        run_date = latest_completed_run_date(now)
+        try:
+            result = generate_daily_archive(run_date, force=True, now=now)
+            print(
+                "[daily-archive] %s 自动归档 %s：%s"
+                % (now.strftime("%Y-%m-%d %H:%M:%S"), run_date.isoformat(), result.get("status")),
+                flush=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - 定时归档失败不能中断服务
+            print(
+                "[daily-archive] 自动归档失败 %s：%s" % (run_date, exc),
+                file=sys.stderr,
+                flush=True,
+            )
+
+
+def start_daily_archive_scheduler() -> None:
+    global _DAILY_ARCHIVE_THREAD
+    if _DAILY_ARCHIVE_THREAD is not None and _DAILY_ARCHIVE_THREAD.is_alive():
+        return
+    _DAILY_ARCHIVE_STOP.clear()
+    _DAILY_ARCHIVE_THREAD = threading.Thread(
+        target=_daily_archive_loop,
+        args=(_DAILY_ARCHIVE_STOP,),
+        name="daily-archive-scheduler",
+        daemon=True,
+    )
+    _DAILY_ARCHIVE_THREAD.start()
+
+
+def stop_daily_archive_scheduler() -> None:
+    _DAILY_ARCHIVE_STOP.set()
 
 
 def port_is_free(host: str, port: int) -> bool:
@@ -603,8 +916,19 @@ async def lifespan(app: FastAPI):
     seed_initial_admin()
     STATE.start()
     try:
+        backfill_result = backfill_daily_archives(DAILY_ARCHIVE_BACKFILL_DAYS)
+        print(
+            "[daily-archive] 启动补齐完成：检查 %d 天，新生成 %d 天"
+            % (backfill_result.get("days", 0), backfill_result.get("generated", 0)),
+            flush=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - 归档补齐失败不应阻止服务启动
+        print("[daily-archive] 启动补齐失败：%s" % exc, file=sys.stderr, flush=True)
+    start_daily_archive_scheduler()
+    try:
         yield
     finally:
+        stop_daily_archive_scheduler()
         STATE.stop()
 
 
@@ -956,25 +1280,7 @@ def api_export_csv(
             export_filename_suffix(start_ms, end_ms),
         ),
     )
-    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow([title for _, title in CSV_COLUMNS])
-        for row in rows:
-            values = []
-            for key, _ in CSV_COLUMNS:
-                value = row.get(key)
-                if key in ("door_open_ms", "door_close_ms"):
-                    value = format_export_time_full(value)
-                    if value == "":
-                        value = "--"
-                elif key in ("t0_ms", "t1_ms"):
-                    value = format_export_time_full(value)
-                elif key.endswith("_ms"):
-                    value = ms_to_text(value)
-                elif key in ("status", "classification"):
-                    value = row.get("status") or row.get("classification")
-                values.append("" if value is None else value)
-            writer.writerow(values)
+    write_runs_csv(path, rows)
     return FileResponse(
         path,
         media_type="text/csv; charset=utf-8",
@@ -1011,16 +1317,42 @@ def api_export_log(
         "时间范围(北京时间)=" + format_range_label(start_ms, end_ms),
     ]
     filter_label = " | ".join(filter_parts)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(
-            "# ANIS BL11 审计日志导出 | 北京时间 (UTC+8) | 生成于 %s | %s\n"
-            % (now_bj.strftime("%Y-%m-%d %H:%M:%S"), filter_label)
-        )
-        handle.write("# 格式: [北京时间] [分类] 事件正文（与前端时间轴一致，最新置顶）\n")
-        for row in rows:
-            handle.write(format_audit_log_line(row) + "\n")
+    write_audit_log_file(path, rows, generated_at=now_bj, filter_label=filter_label)
     return FileResponse(path, media_type="text/plain; charset=utf-8",
                         filename=os.path.basename(path))
+
+
+@app.get("/api/daily-archives")
+def api_daily_archives():
+    return list_daily_archives()
+
+
+@app.post("/api/daily-archives/refresh")
+def api_daily_archives_refresh(
+    days: int = Query(default=DAILY_ARCHIVE_BACKFILL_DAYS, ge=1, le=31),
+    force: bool = Query(default=False),
+):
+    return backfill_daily_archives(days=days, force=force)
+
+
+@app.get("/api/daily-archives/download")
+def api_daily_archives_download(filename: str = Query(..., max_length=255)):
+    if not filename or not DAILY_ARCHIVE_NAME_PATTERN.match(filename):
+        raise HTTPException(status_code=400, detail="非法归档文件名")
+    if os.path.basename(filename) != filename:
+        raise HTTPException(status_code=400, detail="非法归档文件名")
+    path = os.path.abspath(os.path.join(DAILY_ARCHIVE_DIR, filename))
+    root = os.path.abspath(DAILY_ARCHIVE_DIR)
+    if os.path.commonpath([root, path]) != root:
+        raise HTTPException(status_code=400, detail="非法归档文件路径")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="归档文件不存在")
+    media_type = (
+        "text/csv; charset=utf-8"
+        if filename.lower().endswith(".csv")
+        else "text/plain; charset=utf-8"
+    )
+    return FileResponse(path, media_type=media_type, filename=filename)
 
 
 @app.get("/api/health")

@@ -120,6 +120,15 @@
           <span id="navBadgeRuns" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/25 text-sky-200">-- 条</span>
         </button>
 
+        <button type="button" id="nav-archives" onclick="switchMainTab('archives')"
+          class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
+          <span class="flex items-center gap-2">
+            <i class="ph ph-archive text-base text-amber-300"></i>
+            <span>每日台账与日志归档</span>
+          </span>
+          <span id="navBadgeArchives" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30">0 天</span>
+        </button>
+
         <button type="button" id="nav-beamtime" onclick="switchMainTab('beamtime')"
           class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent">
           <span class="flex items-center gap-2">
@@ -548,7 +557,50 @@
 
       </section>
 
-      <!-- ==================== 视图 2：独立 Tab 界面 · 用户有效束流时间核算中心 ==================== -->
+      <!-- ==================== 视图 2：每日台账与日志归档（北京时间 08:00 ~ 次日 08:00） ==================== -->
+      <section id="view-archives" class="hidden space-y-5 w-full">
+        <div class="bg-[#0e1626] border border-amber-700/40 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-300">
+                <i class="ph ph-archive text-xl"></i>
+              </div>
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="font-bold text-base text-white">每日运行归档（实验台账 CSV 与审计日志 .log）</h2>
+                  <span class="px-2 py-0.5 rounded text-xs font-mono bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                    共 <strong id="archiveDayCount">0</strong> 天
+                  </span>
+                </div>
+                <p class="text-xs text-slate-400 mt-0.5">每日运行周期：北京时间 08:00:00 至 次日 08:00:00（每日 08:00 自动生成归档文件）</p>
+              </div>
+            </div>
+            <button type="button" id="archiveRefreshBtn" onclick="refreshDailyArchives()"
+              class="px-3.5 py-2 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-white border border-amber-500/50 text-xs font-semibold flex items-center gap-1.5 transition-all">
+              <i class="ph ph-arrows-clockwise text-base"></i> 检查并补生成历史归档
+            </button>
+          </div>
+          <div id="archiveHint" class="text-xs text-slate-400">按运行日期倒序展示，点击按钮直接下载对应运行日的 CSV 台账或 .log 审计文本。</div>
+          <div class="overflow-x-auto border border-slate-800 rounded-lg">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead class="bg-slate-900 text-slate-200 font-mono border-b border-slate-800">
+                <tr>
+                  <th class="py-2.5 px-3 whitespace-nowrap">运行日期</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">统计时段（北京时间）</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap text-right">有效 Run 条数</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap text-right">审计日志条数</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap text-right">归档下载</th>
+                </tr>
+              </thead>
+              <tbody id="archiveTableBody" class="divide-y divide-slate-800/70 font-mono">
+                <tr><td colspan="5" class="py-6 px-3 text-center text-slate-400 font-sans">正在加载每日归档列表…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 3：独立 Tab 界面 · 用户有效束流时间核算中心 ==================== -->
       <section id="view-beamtime" class="hidden space-y-5 w-full">
 
         <!-- 核心核算卡片：支持单段手动起止时间计算 + CSV/Excel 批量导入计算 -->
@@ -736,7 +788,7 @@
         </div>
       </section>
 
-      <!-- ==================== 视图 3：管理员用户与权限审批 ==================== -->
+      <!-- ==================== 视图 4：管理员用户与权限审批 ==================== -->
       <section id="view-admin" class="hidden space-y-4 w-full">
         <div class="bg-[#0e1626] border border-amber-700/40 rounded-xl p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
@@ -974,6 +1026,7 @@
       initClock();
       initBeamTimeInputs();
       loadBeamTimeHistory();
+      loadDailyArchives();
       renderStaffSelectors();
       renderRunTable();
       pollState();
@@ -989,28 +1042,37 @@
       }
       activeMainTab = tab;
       const viewMonitor = $('view-monitor');
+      const viewArchives = $('view-archives');
       const viewBeamtime = $('view-beamtime');
       const viewAdmin = $('view-admin');
       const navMonitor = $('nav-monitor');
+      const navArchives = $('nav-archives');
       const navBeamtime = $('nav-beamtime');
       const navAdmin = $('nav-admin');
       if (!viewMonitor || !viewBeamtime || !navMonitor || !navBeamtime) return;
 
       const navMonitorActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-sky-500/20 text-sky-200 border border-sky-500/40 shadow-sm shadow-sky-500/10";
+      const navArchivesActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-amber-500/20 text-amber-200 border border-amber-500/40 shadow-sm shadow-amber-500/10";
       const navBeamtimeActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 shadow-sm shadow-emerald-500/10";
       const navAdminActive = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all bg-amber-500/20 text-amber-200 border border-amber-500/40 shadow-sm shadow-amber-500/10";
       const navIdle = "w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-100 hover:bg-slate-900/90 border border-transparent";
 
       viewMonitor.classList.add('hidden');
+      if (viewArchives) viewArchives.classList.add('hidden');
       viewBeamtime.classList.add('hidden');
       if (viewAdmin) viewAdmin.classList.add('hidden');
       navMonitor.className = navIdle;
+      if (navArchives) navArchives.className = navIdle;
       navBeamtime.className = navIdle;
       if (navAdmin) navAdmin.className = navIdle;
 
       if (tab === 'monitor') {
         viewMonitor.classList.remove('hidden');
         navMonitor.className = navMonitorActive;
+      } else if (tab === 'archives' && viewArchives) {
+        viewArchives.classList.remove('hidden');
+        if (navArchives) navArchives.className = navArchivesActive;
+        loadDailyArchives();
       } else if (tab === 'beamtime') {
         viewBeamtime.classList.remove('hidden');
         navBeamtime.className = navBeamtimeActive;
@@ -2046,6 +2108,86 @@
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       showToast('已导出批量核算结果 CSV');
+    }
+
+    // ================= 每日台账与日志归档（北京时间 08:00 ~ 次日 08:00） =================
+    async function loadDailyArchives() {
+      const tbody = $('archiveTableBody');
+      const hint = $('archiveHint');
+      if (!tbody) return;
+      try {
+        const resp = await authFetch('/api/daily-archives', { cache: 'no-store' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        renderDailyArchiveRows(data.items || []);
+        if (hint) {
+          hint.innerText = data.count
+            ? `共 ${data.count} 个运行日已生成归档，按运行日期倒序展示。`
+            : '暂无归档文件，可点击右上角「检查并补生成历史归档」。';
+        }
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-6 px-3 text-center text-rose-300 font-sans">归档列表加载失败：${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderDailyArchiveRows(items) {
+      const tbody = $('archiveTableBody');
+      const badge = $('navBadgeArchives');
+      const countEl = $('archiveDayCount');
+      if (badge) badge.innerText = `${items.length} 天`;
+      if (countEl) countEl.innerText = items.length;
+      if (!tbody) return;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="py-6 px-3 text-center text-slate-400 font-sans">暂无每日归档文件</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map((item) => {
+        const period = item.period_label || item.period_note || '--';
+        const runsCount = item.runs_count != null ? item.runs_count : '--';
+        const logsCount = item.logs_count != null ? item.logs_count : '--';
+        const csvBtn = item.csv_download_url
+          ? `<a href="javascript:void(0)" onclick="downloadDailyArchive('${escapeHtml(item.csv_download_url)}', '${escapeHtml(item.csv_filename || '')}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white text-[11px] font-semibold transition-all"><i class="ph ph-file-csv"></i>下载台账 (.csv)</a>`
+          : '<span class="text-slate-500">--</span>';
+        const logBtn = item.log_download_url
+          ? `<a href="javascript:void(0)" onclick="downloadDailyArchive('${escapeHtml(item.log_download_url)}', '${escapeHtml(item.log_filename || '')}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-700/40 text-[11px] font-semibold transition-all"><i class="ph ph-file-text"></i>下载日志 (.log)</a>`
+          : '<span class="text-slate-500">--</span>';
+        return `
+          <tr class="hover:bg-slate-800/40 text-slate-200">
+            <td class="py-2.5 px-3 text-amber-300 font-bold whitespace-nowrap">${escapeHtml(item.run_date || '--')}</td>
+            <td class="py-2.5 px-3 text-slate-300 whitespace-nowrap">${escapeHtml(period)}</td>
+            <td class="py-2.5 px-3 text-right text-emerald-300 font-bold">${escapeHtml(runsCount)}</td>
+            <td class="py-2.5 px-3 text-right text-sky-300 font-bold">${escapeHtml(logsCount)}</td>
+            <td class="py-2.5 px-3 text-right">
+              <div class="flex flex-wrap items-center justify-end gap-2">${csvBtn}${logBtn}</div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function downloadDailyArchive(url, filename) {
+      if (!url) return;
+      await exportWithAuth(url, filename || 'anis_daily_archive');
+      showToast('开始下载：' + (filename || '归档文件'));
+    }
+
+    async function refreshDailyArchives() {
+      const btn = $('archiveRefreshBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await authFetch('/api/daily-archives/refresh?days=7', {
+          method: 'POST',
+          cache: 'no-store'
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        await loadDailyArchives();
+        showToast(`检查完成：最近 ${data.days || 7} 天，新生成 ${data.generated || 0} 个归档日`);
+      } catch (err) {
+        showToast('补生成归档失败：' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     // ================= 有效束流时间查阅历史（本地 SQLite 永久留存） =================
