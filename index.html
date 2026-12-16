@@ -496,10 +496,6 @@
             <button type="button" onclick="clearRunKeyword()" title="清空搜索"
               class="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs transition-all">清空</button>
           </div>
-          <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer mr-2">
-            <input type="checkbox" id="chkHideDebug" onchange="renderRunTable()" class="rounded bg-slate-900 border-slate-700 text-sky-500">
-            <span>隐藏“调试/未启流控”短脉冲</span>
-          </label>
           <button onclick="exportAnisCsv()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium flex items-center gap-1.5 transition-all">
             <i class="ph ph-file-csv text-base"></i> 导出实验台账 (Excel/CSV)
           </button>
@@ -2444,7 +2440,7 @@
       runTotal = Number(data.total || 0);
       runTotalPages = Math.max(1, Number(data.total_pages || 1));
       runAllTotal = Number(data.all_total != null ? data.all_total : runTotal);
-      renderRunRows(data.items || []);
+      renderRunRows(data.items || [], data);
       renderRunPagination();
     }
 
@@ -2533,20 +2529,13 @@
       logResetToTop = false;
     }
 
-    function renderRunRows(items) {
+    function renderRunRows(items, stats) {
       const tbody = $('runTableBody');
-      const hideDebug = $('chkHideDebug').checked;
       tbody.innerHTML = '';
-      let validCount = 0, totalSec = 0;
 
       items.forEach((r) => {
         const runStatus = (r.t0_ms != null && r.t1_ms == null) ? '出束中' : 'Run结束';
         const isDebug = Boolean(r.is_debug);
-        if (r.is_formal) {
-          validCount++;
-          totalSec += Number(r.duration_s || 0);
-        }
-        if (hideDebug && isDebug) return;
         const tr = document.createElement('tr');
         tr.className = isDebug ? "bg-slate-900/30 text-slate-500 hover:bg-slate-800/30 transition-colors"
                                : "hover:bg-slate-800/50 text-slate-200 transition-colors";
@@ -2585,8 +2574,10 @@
       } else {
         requestAnimationFrame(() => balanceRunTableColumns(tbody));
       }
-      $('statValidRuns').innerText = validCount;
-      $('statTotalSec').innerText = totalSec.toFixed(1);
+      const todayCount = Number(stats && stats.today_run_count != null ? stats.today_run_count : 0);
+      const todaySec = Number(stats && stats.today_duration_s != null ? stats.today_duration_s : 0);
+      $('statValidRuns').innerText = String(todayCount);
+      $('statTotalSec').innerText = todaySec.toFixed(1);
       const navBadge = $('navBadgeRuns');
       if (navBadge) navBadge.innerText = (runAllTotal || runTotal || items.length) + ' 条';
     }

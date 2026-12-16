@@ -405,6 +405,25 @@ def run_day_window_ms(run_date: date) -> tuple[int, int, int]:
     return start_ms, end_excl_ms, end_excl_ms - 1
 
 
+def current_run_day_stats(now: datetime | None = None) -> dict:
+    """统计当前运行日（北京时间 08:00 至今）的 Run 总数与已归档辐照时长。"""
+    moment = now or beijing_now()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=BEIJING_TZ)
+    else:
+        moment = moment.astimezone(BEIJING_TZ)
+    run_date = moment.date() if moment.hour >= DAILY_ARCHIVE_HOUR else moment.date() - timedelta(days=1)
+    start_ms, _end_excl_ms, _end_inclusive_ms = run_day_window_ms(run_date)
+    end_ms = int(moment.timestamp() * 1000)
+    summary = STATE.db.summarize_runs_for_period(start_ms, end_ms)
+    return {
+        "today_run_count": int(summary.get("total_runs") or 0),
+        "today_duration_s": round(float(summary.get("total_duration_s") or 0.0), 3),
+        "today_period_start_ms": start_ms,
+        "today_period_end_ms": end_ms,
+    }
+
+
 def daily_archive_filenames(run_date: date) -> tuple[str, str]:
     label = run_date.isoformat()
     return (
@@ -1114,6 +1133,7 @@ def api_runs(
         )
         filtered_total = STATE.db.count_runs(category=category, keyword=keyword)
         all_total = STATE.db.count_runs()
+        today_stats = current_run_day_stats()
         return {
             "ok": True,
             "items": items,
@@ -1122,6 +1142,7 @@ def api_runs(
             "page_size": limit,
             "total_pages": max(1, (filtered_total + limit - 1) // limit),
             "all_total": all_total,
+            **today_stats,
         }
     result = STATE.db.list_runs_paged(
         page=page,
@@ -1129,7 +1150,8 @@ def api_runs(
         category=category,
         keyword=keyword,
     )
-    return {"ok": True, **result}
+    today_stats = current_run_day_stats()
+    return {"ok": True, **result, **today_stats}
 
 
 @app.get("/api/logs")

@@ -929,6 +929,26 @@ class AnisDB:
             finally:
                 conn.close()
 
+    def summarize_runs_for_period(self, start_ms: int, end_ms: int) -> dict:
+        """汇总指定时段内的 Run 总数与已归档束流时长（全量统计，不受分页影响）。"""
+        start = int(start_ms)
+        end = int(end_ms)
+        with self._lock:
+            conn = self._connect()
+            try:
+                summary = conn.execute(
+                    "SELECT COUNT(*) AS total_runs, "
+                    "COALESCE(SUM(CASE WHEN t1_ms IS NOT NULL THEN COALESCE(duration_s, 0) ELSE 0 END), 0) AS total_duration_s "
+                    "FROM runs WHERE t0_ms IS NOT NULL AND t0_ms >= ? AND t0_ms <= ?",
+                    (start, end),
+                ).fetchone()
+                return {
+                    "total_runs": int(summary["total_runs"] or 0),
+                    "total_duration_s": float(summary["total_duration_s"] or 0.0),
+                }
+            finally:
+                conn.close()
+
     def list_runs_paged(
         self,
         page: int = 1,
