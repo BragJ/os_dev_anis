@@ -1280,7 +1280,7 @@ def api_beam_time_history_export(
     os.makedirs(EXPORT_DIR, exist_ok=True)
     rows = STATE.db.list_beam_time_history(limit=limit)
     path = os.path.join(
-        EXPORT_DIR, "anis_beam_time_history_%s.csv" % datetime.now().strftime("%Y%m%d_%H%M%S")
+        EXPORT_DIR, "anis_beam_time_history_%s.csv" % beijing_now().strftime("%Y%m%d_%H%M%S")
     )
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)

@@ -8,16 +8,21 @@ from __future__ import annotations
 import ast
 import glob
 import os
+import sqlite3
+import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from db import (
+    BEIJING_TZ,
     STATUS_BEAM_ON,
     STATUS_FORMAL,
     STATUS_RUN_END,
     STATUS_SWAPPING,
     STATUS_WAITING,
     AnisDB,
+    beijing_now_text,
     increment_sample_no,
 )
 from epics_env import ReadOnlyPVClient, load_env_file
@@ -276,6 +281,80 @@ class DatabaseTest(unittest.TestCase):
             export_filename_suffix(start_ms, None),
             "_20261214081018-any",
         )
+
+    def test_user_and_beam_history_times_use_beijing_timezone(self):
+        expected = beijing_now_text()
+        self.assertRegex(expected, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        utc_now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        bj_now = datetime.now(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertEqual(expected, bj_now)
+
+        db = AnisDB(":memory:")
+        user = db.create_user("tzcheck", "时区检查", "hash-not-used", role="viewer")
+        self.assertEqual(user["created_at"], expected)
+        db.mark_user_login(int(user["id"]))
+        stored = db.get_public_user(int(user["id"]))
+        self.assertIsNotNone(stored)
+        self.assertRegex(stored["last_login_at"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        self.assertLessEqual(abs(
+            (datetime.strptime(stored["last_login_at"], "%Y-%m-%d %H:%M:%S")
+             - datetime.now(BEIJING_TZ).replace(tzinfo=None)).total_seconds()
+        ), 5)
+
+        db.add_beam_time_history("单段查询", "--", bj_now, bj_now, 3600, 1.0)
+        history = db.list_beam_time_history(limit=5)[0]
+        self.assertEqual(history["created_at"], expected)
+        self.assertNotEqual(expected, utc_now)
+
+    def test_legacy_utc_timestamps_migrate_once_without_touching_utc_range(self):
+        with tempfile.TemporaryDirectory(dir=PROJECT_DIR) as tmpdir:
+            path = os.path.join(tmpdir, "tz.db")
+            conn = sqlite3.connect(path)
+            try:
+                conn.executescript(
+                    """
+                    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_ms INTEGER NOT NULL);
+                    CREATE TABLE users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, real_name TEXT,
+                        dept TEXT, password_hash TEXT, role TEXT, status TEXT,
+                        upgrade_requested INTEGER, created_at TEXT, last_login_at TEXT
+                    );
+                    CREATE TABLE beam_time_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, mode TEXT,
+                        label TEXT, start_utc TEXT, end_utc TEXT,
+                        beam_seconds INTEGER, beam_hours REAL
+                    );
+                    INSERT INTO users(username, real_name, dept, password_hash, role, status,
+                        upgrade_requested, created_at, last_login_at)
+                    VALUES ('legacy', '历史用户', '', 'hash', 'viewer', 'active', 0,
+                        '2026-12-13 01:56:20', '2026-12-26 00:22:40');
+                    INSERT INTO beam_time_history(created_at, mode, label, start_utc, end_utc,
+                        beam_seconds, beam_hours)
+                    VALUES ('2026-12-26 02:43:12', '单段查询', '--',
+                        '2026-12-26 01:15:27', '2026-12-26 02:15:27', 3600, 1.0);
+                    INSERT INTO settings(key, value, updated_ms)
+                    VALUES ('beam_time_history_schema_version', '2', 1);
+                    """
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            db = AnisDB(path)
+            user = db.get_user_by_username("legacy")
+            self.assertEqual(user["created_at"], "2026-12-13 09:56:20")
+            self.assertEqual(user["last_login_at"], "2026-12-26 08:22:40")
+            history = db.list_beam_time_history(limit=5)[0]
+            self.assertEqual(history["created_at"], "2026-12-26 10:43:12")
+            self.assertEqual(history["start_utc"], "2026-12-26 01:15:27")
+            self.assertEqual(history["end_utc"], "2026-12-26 02:15:27")
+
+            # 再次初始化不得重复 +8 小时
+            db2 = AnisDB(path)
+            user2 = db2.get_user_by_username("legacy")
+            self.assertEqual(user2["last_login_at"], "2026-12-26 08:22:40")
+            history2 = db2.list_beam_time_history(limit=5)[0]
+            self.assertEqual(history2["created_at"], "2026-12-26 10:43:12")
 
 
 class RecorderTest(unittest.TestCase):

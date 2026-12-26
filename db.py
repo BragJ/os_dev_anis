@@ -12,13 +12,14 @@ import re
 import sqlite3
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from auth import ROLES, STATUSES, hash_password
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.join(PROJECT_DIR, "data", "anis.db")
 DEFAULT_SAMPLE_NO = "B04"
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 STATUS_SWAPPING = "换样中"
 STATUS_WAITING = "待出束"
@@ -123,6 +124,8 @@ CREATE INDEX IF NOT EXISTS idx_users_role_status ON users(role, status);
 
 BEAM_TIME_HISTORY_SCHEMA_VERSION = "2"
 BEAM_TIME_HISTORY_SCHEMA_KEY = "beam_time_history_schema_version"
+BEIJING_TIME_MIGRATION_KEY = "time_beijing_migration_version"
+BEIJING_TIME_MIGRATION_VERSION = "1"
 
 
 def _ensure_beam_time_history_schema(conn: sqlite3.Connection) -> None:
@@ -139,11 +142,51 @@ def _ensure_beam_time_history_schema(conn: sqlite3.Connection) -> None:
         "INSERT OR REPLACE INTO settings(key, value, updated_ms) VALUES (?, ?, ?)",
         (BEAM_TIME_HISTORY_SCHEMA_KEY, BEAM_TIME_HISTORY_SCHEMA_VERSION, now_ms()),
     )
+
+
+def _migrate_legacy_utc_timestamps(conn: sqlite3.Connection) -> None:
+    """一次性把历史上按 UTC 落库的用户/查阅时间校正为北京时间（UTC+8）。
+
+    仅转换 users.created_at / last_login_at 与 beam_time_history.created_at，
+    绝不改动 start_utc / end_utc 及 runs 中的流控起止时间字段。
+    """
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_ms INTEGER NOT NULL)"
+    )
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key=?", (BEIJING_TIME_MIGRATION_KEY,)
+    ).fetchone()
+    if row is not None and str(row["value"]) == BEIJING_TIME_MIGRATION_VERSION:
+        return
+    conn.execute(
+        "UPDATE users SET created_at = datetime(created_at, '+8 hours') "
+        "WHERE created_at IS NOT NULL AND TRIM(created_at) <> '' "
+        "AND datetime(created_at) IS NOT NULL"
+    )
+    conn.execute(
+        "UPDATE users SET last_login_at = datetime(last_login_at, '+8 hours') "
+        "WHERE last_login_at IS NOT NULL AND TRIM(last_login_at) <> '' "
+        "AND datetime(last_login_at) IS NOT NULL"
+    )
+    conn.execute(
+        "UPDATE beam_time_history SET created_at = datetime(created_at, '+8 hours') "
+        "WHERE created_at IS NOT NULL AND TRIM(created_at) <> '' "
+        "AND datetime(created_at) IS NOT NULL"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO settings(key, value, updated_ms) VALUES (?, ?, ?)",
+        (BEIJING_TIME_MIGRATION_KEY, BEIJING_TIME_MIGRATION_VERSION, now_ms()),
+    )
     conn.commit()
 
 
 def now_ms() -> int:
     return time.time_ns() // 1_000_000
+
+
+def beijing_now_text() -> str:
+    """统一生成北京时间（UTC+8）文本，避免容器 UTC 时区导致落库慢 8 小时。"""
+    return datetime.now(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def increment_sample_no(value: str) -> str:
@@ -224,6 +267,7 @@ class AnisDB:
             try:
                 _ensure_beam_time_history_schema(conn)
                 conn.executescript(_SCHEMA)
+                _migrate_legacy_utc_timestamps(conn)
                 columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
                 for name, ddl in (
                     ("confirmed", "ALTER TABLE runs ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0"),
@@ -293,7 +337,7 @@ class AnisDB:
                         admin_name,
                         (real_name or "系统管理员").strip() or "系统管理员",
                         hash_password(str(password)),
-                        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        beijing_now_text(),
                     ),
                 )
                 conn.commit()
@@ -611,7 +655,7 @@ class AnisDB:
         beam_hours: float,
         created_at: str | None = None,
     ) -> int:
-        stamp = created_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        stamp = created_at or beijing_now_text()
         with self._lock:
             conn = self._connect()
             try:
@@ -677,7 +721,7 @@ class AnisDB:
         upgrade_requested: int = 0,
         status: str = "active",
     ) -> dict:
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        stamp = beijing_now_text()
         with self._lock:
             conn = self._connect()
             try:
@@ -737,7 +781,7 @@ class AnisDB:
                 conn.close()
 
     def mark_user_login(self, user_id: int) -> None:
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        stamp = beijing_now_text()
         with self._lock:
             conn = self._connect()
             try:
@@ -1200,6 +1244,7 @@ _LOG_FILTERS = {
 
 __all__ = [
     "AnisDB",
+    "BEIJING_TZ",
     "DEFAULT_DB_PATH",
     "DEFAULT_SAMPLE_NO",
     "STATUS_BEAM_ON",
@@ -1208,6 +1253,7 @@ __all__ = [
     "STATUS_FORMAL",
     "STATUS_SWAPPING",
     "STATUS_WAITING",
+    "beijing_now_text",
     "increment_sample_no",
     "now_ms",
 ]

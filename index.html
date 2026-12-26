@@ -2301,10 +2301,11 @@
           : 'bg-sky-500/15 text-sky-300 border border-sky-500/30';
         const startStr = r.start_utc || '--';
         const endStr = r.end_utc || '--';
+        const createdAtBj = formatBeijingTime(r.created_at);
         return `
           <tr class="hover:bg-slate-800/40 text-slate-200">
             <td class="py-2 px-3 text-slate-400">#${r.id ?? '--'}</td>
-            <td class="py-2 px-3 text-slate-300 whitespace-nowrap">${escapeHtml(r.created_at || '--')}</td>
+            <td class="py-2 px-3 text-slate-300 whitespace-nowrap">${escapeHtml(createdAtBj)}</td>
             <td class="py-2 px-3 font-sans whitespace-nowrap">
               <span class="px-2 py-0.5 rounded text-[11px] ${modeClass}">${escapeHtml(r.mode || '--')}</span>
             </td>
@@ -2375,6 +2376,30 @@
         minute: String(d.getMinutes()).padStart(2, '0'),
         second: String(d.getSeconds()).padStart(2, '0')
       };
+    }
+
+    function formatBeijingTime(rawTs) {
+      if (rawTs == null) return '--';
+      const text = String(rawTs).trim();
+      if (!text || text === '--') return '--';
+      const pad = (n) => String(n).padStart(2, '0');
+      const formatUtcPlus8 = (date) => {
+        if (Number.isNaN(date.getTime())) return '--';
+        const bj = new Date(date.getTime() + 8 * 3600 * 1000);
+        return `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`;
+      };
+      if (/^\d+(?:\.\d+)?$/.test(text)) {
+        const ms = Number(text);
+        if (!Number.isFinite(ms)) return '--';
+        return formatUtcPlus8(new Date(ms < 1e12 ? ms * 1000 : ms));
+      }
+      const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text);
+      if (hasZone) {
+        return formatUtcPlus8(new Date(text));
+      }
+      const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.\d+)?)?)?/);
+      if (!match) return text;
+      return `${match[1]}-${pad(match[2])}-${pad(match[3])} ${pad(match[4] || 0)}:${pad(match[5] || 0)}:${pad(match[6] || 0)}`;
     }
 
     function formatTableTimeMdHms(rawTs) {
@@ -2888,7 +2913,7 @@
             <td class="py-2.5 px-3">
               <span class="px-2 py-0.5 rounded text-[11px] ${status === 'active' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${status === 'active' ? '启用' : '已禁用'}</span>
             </td>
-            <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">${escapeHtml(u.last_login_at || '--')}</td>
+            <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">${escapeHtml(formatBeijingTime(u.last_login_at))}</td>
             <td class="py-2.5 px-3">
               <div class="flex flex-wrap items-center justify-end gap-1.5">
                 ${Number(u.upgrade_requested || 0) === 1 ? `<button onclick="adminApproveOperator(${u.id})" class="px-2 py-1 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 text-[11px] font-semibold hover:bg-amber-500/30">批准为值班员</button>` : ''}
