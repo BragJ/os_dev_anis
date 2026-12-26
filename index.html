@@ -602,13 +602,14 @@
                 <tr>
                   <th class="py-2.5 px-3 whitespace-nowrap">运行日期</th>
                   <th class="py-2.5 px-3 whitespace-nowrap">统计时段（北京时间）</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap text-right">开 Shutter 次数</th>
                   <th class="py-2.5 px-3 whitespace-nowrap text-right">有效 Run 条数</th>
                   <th class="py-2.5 px-3 whitespace-nowrap text-right">审计日志条数</th>
                   <th class="py-2.5 px-3 whitespace-nowrap text-right">归档下载</th>
                 </tr>
               </thead>
               <tbody id="archiveTableBody" class="divide-y divide-slate-800/70 font-mono">
-                <tr><td colspan="5" class="py-6 px-3 text-center text-slate-400 font-sans">正在加载每日归档列表…</td></tr>
+                <tr><td colspan="6" class="py-6 px-3 text-center text-slate-400 font-sans">正在加载每日归档列表…</td></tr>
               </tbody>
             </table>
           </div>
@@ -2238,7 +2239,7 @@
             : '暂无归档文件，可点击右上角「检查并补生成历史归档」。';
         }
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="5" class="py-6 px-3 text-center text-rose-300 font-sans">归档列表加载失败：${escapeHtml(err.message)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="py-6 px-3 text-center text-rose-300 font-sans">归档列表加载失败：${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2250,11 +2251,12 @@
       if (countEl) countEl.innerText = items.length;
       if (!tbody) return;
       if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="5" class="py-6 px-3 text-center text-slate-400 font-sans">暂无每日归档文件</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="py-6 px-3 text-center text-slate-400 font-sans">暂无每日归档文件</td></tr>';
         return;
       }
       tbody.innerHTML = items.map((item) => {
         const period = item.period_label || item.period_note || '--';
+        const shutterCount = item.shutter_open_count != null ? item.shutter_open_count : '--';
         const runsCount = item.runs_count != null ? item.runs_count : '--';
         const logsCount = item.logs_count != null ? item.logs_count : '--';
         const csvBtn = item.csv_download_url
@@ -2267,6 +2269,7 @@
           <tr class="hover:bg-slate-800/40 text-slate-200">
             <td class="py-2.5 px-3 text-amber-300 font-bold whitespace-nowrap">${escapeHtml(item.run_date || '--')}</td>
             <td class="py-2.5 px-3 text-slate-300 whitespace-nowrap">${escapeHtml(period)}</td>
+            <td class="py-2.5 px-3 text-right text-cyan-300 font-bold">${escapeHtml(shutterCount)}</td>
             <td class="py-2.5 px-3 text-right text-emerald-300 font-bold">${escapeHtml(runsCount)}</td>
             <td class="py-2.5 px-3 text-right text-sky-300 font-bold">${escapeHtml(logsCount)}</td>
             <td class="py-2.5 px-3 text-right">

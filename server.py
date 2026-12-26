@@ -590,6 +590,7 @@ def list_daily_archives() -> dict:
                 "period_label": daily_archive_period_label(run_date),
                 "period_note": "%s 08:00 ~ 次日 08:00" % run_label,
                 "runs_count": 0,
+                "shutter_open_count": 0,
                 "logs_count": 0,
                 "csv_filename": None,
                 "log_filename": None,
@@ -611,6 +612,20 @@ def list_daily_archives() -> dict:
             entry["logs_count"] = _count_log_records(path)
             entry["log_download_url"] = "/api/daily-archives/download?filename=" + quote(name)
     items = sorted(by_date.values(), key=lambda item: item["run_date"], reverse=True)
+    if items:
+        ranges = []
+        for item in items:
+            start_ms, _end_excl_ms, end_inclusive_ms = run_day_window_ms(
+                date.fromisoformat(item["run_date"])
+            )
+            ranges.append((start_ms, end_inclusive_ms))
+        try:
+            shutter_counts = STATE.db.count_shutter_opens_in_ranges(ranges)
+        except Exception as exc:  # noqa: BLE001 - 统计失败不影响归档列表展示
+            print("统计每日开 Shutter 次数失败：%s" % exc, file=sys.stderr)
+            shutter_counts = [0] * len(items)
+        for item, count in zip(items, shutter_counts):
+            item["shutter_open_count"] = int(count)
     return {"ok": True, "count": len(items), "items": items}
 
 

@@ -1130,6 +1130,39 @@ class AnisDB:
             finally:
                 conn.close()
 
+    def count_shutter_opens_in_ranges(
+        self, ranges: list[tuple[int, int]]
+    ) -> list[int]:
+        """按给定毫秒闭区间统计“中子开关开启（t0）”事件条数（单次查询聚合）。
+
+        仅统计 SHUTTER 类且真正表示开启（t0）的事件，排除“中子开关开启脉冲回落”。
+        """
+        if not ranges:
+            return []
+        min_start = min(int(start_ms) for start_ms, _ in ranges)
+        max_end = max(int(end_ms) for _, end_ms in ranges)
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT ts_ms, event, message FROM audit_logs "
+                    "WHERE category = 'SHUTTER' AND ts_ms >= ? AND ts_ms <= ? "
+                    "AND (event = 'Shutter开启 t0' "
+                    "OR (message LIKE '%中子开关开启%' "
+                    "AND message NOT LIKE '%中子开关开启脉冲%'))",
+                    (min_start, max_end),
+                ).fetchall()
+            finally:
+                conn.close()
+        counts = [0] * len(ranges)
+        for row in rows:
+            ts = int(row["ts_ms"] or 0)
+            for idx, (start_ms, end_ms) in enumerate(ranges):
+                if int(start_ms) <= ts <= int(end_ms):
+                    counts[idx] += 1
+                    break
+        return counts
+
     def confirm_run(self, run_id: int, confirmed: bool = True,
                     operator: str | None = None, ts_ms: int | None = None) -> dict | None:
         ts = now_ms() if ts_ms is None else int(ts_ms)
