@@ -81,6 +81,9 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     value TEXT,
     detail TEXT,
     run_id INTEGER,
+    note TEXT,
+    note_by TEXT,
+    note_at TEXT,
     FOREIGN KEY(run_id) REFERENCES runs(id)
 );
 
@@ -293,6 +296,9 @@ class AnisDB:
                 for name, ddl in (
                     ("category", "ALTER TABLE audit_logs ADD COLUMN category TEXT"),
                     ("message", "ALTER TABLE audit_logs ADD COLUMN message TEXT"),
+                    ("note", "ALTER TABLE audit_logs ADD COLUMN note TEXT"),
+                    ("note_by", "ALTER TABLE audit_logs ADD COLUMN note_by TEXT"),
+                    ("note_at", "ALTER TABLE audit_logs ADD COLUMN note_at TEXT"),
                 ):
                     if name not in log_columns:
                         conn.execute(ddl)
@@ -641,6 +647,43 @@ class AnisDB:
                     "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (int(limit),)
                 ).fetchall()
                 return [dict(row) for row in rows]
+            finally:
+                conn.close()
+
+    def update_audit_log_note(
+        self,
+        log_id: int,
+        note: str | None,
+        note_by: str | None = None,
+        note_at: str | None = None,
+    ) -> dict | None:
+        """仅更新日志批注三字段，绝不改动原始日志内容。"""
+        clean_note = str(note or "").strip()
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM audit_logs WHERE id=?", (int(log_id),)
+                ).fetchone()
+                if row is None:
+                    return None
+                if clean_note:
+                    clean_by = str(note_by or "").strip() or None
+                    clean_at = str(note_at or "").strip() or beijing_now_text()
+                    conn.execute(
+                        "UPDATE audit_logs SET note=?, note_by=?, note_at=? WHERE id=?",
+                        (clean_note, clean_by, clean_at, int(log_id)),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE audit_logs SET note=NULL, note_by=NULL, note_at=NULL WHERE id=?",
+                        (int(log_id),),
+                    )
+                conn.commit()
+                updated = conn.execute(
+                    "SELECT * FROM audit_logs WHERE id=?", (int(log_id),)
+                ).fetchone()
+                return dict(updated) if updated is not None else None
             finally:
                 conn.close()
 

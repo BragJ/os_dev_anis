@@ -52,6 +52,8 @@ from recorder import (
 )
 from server import (
     export_filename_suffix,
+    format_audit_log_line,
+    format_audit_note_line,
     format_range_label,
     normalize_audit_message,
     parse_beijing_time_ms,
@@ -355,6 +357,46 @@ class DatabaseTest(unittest.TestCase):
             self.assertEqual(user2["last_login_at"], "2026-12-26 08:22:40")
             history2 = db2.list_beam_time_history(limit=5)[0]
             self.assertEqual(history2["created_at"], "2026-12-26 10:43:12")
+
+    def test_audit_log_note_roundtrip_keeps_original_content(self):
+        db = AnisDB(":memory:")
+        log_id = db.log_event(
+            "屏蔽门开启",
+            ts_ms=1798253493000,
+            category="DOOR",
+            message="屏蔽门开启：散射室进入换样状态",
+        )
+        before = db.list_logs(limit=5)[0]
+        self.assertIsNone(before.get("note"))
+        self.assertIsNone(before.get("note_by"))
+        self.assertIsNone(before.get("note_at"))
+
+        updated = db.update_audit_log_note(
+            log_id,
+            "  换样人员已确认  ",
+            note_by="operator1",
+            note_at="2026-12-26 11:00:00",
+        )
+        self.assertIsNotNone(updated)
+        self.assertEqual(updated["note"], "换样人员已确认")
+        self.assertEqual(updated["note_by"], "operator1")
+        self.assertEqual(updated["note_at"], "2026-12-26 11:00:00")
+        self.assertEqual(updated["ts_ms"], before["ts_ms"])
+        self.assertEqual(updated["category"], before["category"])
+        self.assertEqual(updated["message"], before["message"])
+
+        line = format_audit_log_line(updated)
+        note_line = format_audit_note_line(updated)
+        self.assertEqual(line, "[2026-12-26 10:51:33] [DOOR] 屏蔽门开启：散射室进入换样状态")
+        self.assertEqual(note_line, "    ↳ [批注 | operator1 | 2026-12-26 11:00:00] 换样人员已确认")
+
+        cleared = db.update_audit_log_note(log_id, "   ")
+        self.assertIsNotNone(cleared)
+        self.assertIsNone(cleared["note"])
+        self.assertIsNone(cleared["note_by"])
+        self.assertIsNone(cleared["note_at"])
+        self.assertEqual(cleared["message"], before["message"])
+        self.assertIsNone(format_audit_note_line(cleared))
 
 
 class RecorderTest(unittest.TestCase):

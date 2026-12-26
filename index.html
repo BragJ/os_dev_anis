@@ -948,6 +948,29 @@
     </div>
   </div>
 
+  <!-- ================= 审计日志单条批注弹窗 ================= -->
+  <div id="logNoteModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg bg-[#0e1626] border border-amber-700/50 rounded-2xl shadow-2xl p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 class="font-bold text-lg text-white">日志批注</h2>
+          <p id="logNoteTarget" class="text-xs text-slate-400 mt-0.5 font-mono">目标日志：--</p>
+        </div>
+        <button type="button" onclick="closeLogNoteModal()" class="w-8 h-8 rounded-lg bg-slate-900 text-slate-400 hover:text-white border border-slate-700 flex items-center justify-center">×</button>
+      </div>
+      <form class="space-y-3" onsubmit="saveLogNote(event)">
+        <label class="block text-xs text-slate-300">批注内容（仅附加说明，不会修改原始日志正文；留空可清除批注）
+          <textarea id="logNoteInput" rows="4" maxlength="2000" placeholder="请输入批注或备注说明…" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:border-amber-500 focus:outline-none resize-y"></textarea>
+        </label>
+        <p class="text-[11px] text-slate-500">保存后将自动记录当前登录用户与北京时间（UTC+8）。</p>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onclick="closeLogNoteModal()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-sm font-medium transition-all">取消</button>
+          <button type="submit" id="logNoteSaveBtn" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold transition-all">保存批注</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast 通知 -->
   <div id="toast" class="fixed bottom-6 right-6 z-50 hidden bg-slate-900 border border-emerald-500/50 text-white text-sm px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2">
     <i class="ph ph-check-circle text-emerald-400 text-lg"></i>
@@ -978,6 +1001,7 @@
     let logFilter = "";
     let logRenderSignature = null;
     let logResetToTop = false;
+    let logItemsCache = [];
     let liveState = null;
     let lastLiveDoor = null;
     let pollsInFlight = false;
@@ -2695,7 +2719,10 @@
         row.category ?? '',
         row.event ?? '',
         row.message ?? '',
-        row.run_id ?? ''
+        row.run_id ?? '',
+        row.note ?? '',
+        row.note_by ?? '',
+        row.note_at ?? ''
       ].join('~')).join('||');
     }
 
@@ -2706,6 +2733,7 @@
       $('logCount').innerText = visibleItems.length;
       if (!options.force && signature === logRenderSignature) return;
       logRenderSignature = signature;
+      logItemsCache = visibleItems;
 
       const prevScrollTop = container.scrollTop;
       const prevScrollHeight = container.scrollHeight;
@@ -2717,11 +2745,22 @@
           const key = getLogStyleKey(row);
           const cat = (row.category || "CONFIG").toUpperCase();
           const text = normalizeAuditLogText(row.message || row.event || '--') || '--';
+          const note = String(row.note || '').trim();
+          const noteBy = String(row.note_by || '').trim() || '--';
+          const noteAt = String(row.note_at || '').trim() || '--';
+          const logId = Number(row.id);
+          const noteBtn = Number.isFinite(logId)
+            ? `<button type="button" onclick="openLogNoteModal(${logId})" title="为该条日志添加或编辑批注（不修改原始日志）" class="shrink-0 px-1.5 py-0.5 rounded border ${note ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25' : 'bg-slate-900/70 text-slate-400 border-slate-700 hover:text-amber-300 hover:border-amber-500/40'} text-[10px] font-sans transition-all">${note ? '编辑批注' : '批注'}</button>`
+            : '';
           return `
-            <div class="flex items-start gap-2.5 leading-relaxed hover:bg-slate-900/60 px-2 py-0.5 rounded ${idx === 0 ? 'bg-slate-900/50 border-l-2 border-sky-400' : ''}">
-              <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(formatLogTime(row))}]</span>
-              <span class="px-1.5 py-0 rounded text-[11px] border shrink-0 ${LOG_BADGE_STYLES[key]}">${escapeHtml(cat)}</span>
-              <span class="${LOG_TEXT_COLORS[key]} break-all">${escapeHtml(text)}</span>
+            <div class="px-2 py-0.5 rounded hover:bg-slate-900/60 ${idx === 0 ? 'bg-slate-900/50 border-l-2 border-sky-400' : ''}">
+              <div class="flex items-start gap-2.5 leading-relaxed">
+                <span class="text-slate-400 shrink-0 select-all">[${escapeHtml(formatLogTime(row))}]</span>
+                <span class="px-1.5 py-0 rounded text-[11px] border shrink-0 ${LOG_BADGE_STYLES[key]}">${escapeHtml(cat)}</span>
+                <span class="${LOG_TEXT_COLORS[key]} break-all flex-1">${escapeHtml(text)}</span>
+                ${noteBtn}
+              </div>
+              ${note ? `<div class="mt-1 ml-1 pl-2 border-l-2 border-amber-500/40 text-[11px] text-amber-300/90 font-sans break-words">↳ [批注 | ${escapeHtml(noteBy)} | ${escapeHtml(noteAt)}] ${escapeHtml(note)}</div>` : ''}
             </div>
           `;
         }).join('');
@@ -2733,6 +2772,68 @@
         const newScrollHeight = container.scrollHeight;
         const scrollDelta = newScrollHeight - prevScrollHeight;
         container.scrollTop = Math.max(0, prevScrollTop + Math.max(0, scrollDelta));
+      }
+    }
+
+    let logNoteTargetId = null;
+
+    function openLogNoteModal(logId) {
+      const row = logItemsCache.find((item) => Number(item.id) === Number(logId));
+      if (!row) return;
+      logNoteTargetId = Number(logId);
+      $('logNoteTarget').innerText = '目标日志：[' + formatLogTime(row) + '] ' + (normalizeAuditLogText(row.message || row.event || '--') || '--');
+      $('logNoteInput').value = String(row.note || '');
+      const modal = $('logNoteModal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+      setTimeout(() => {
+        const input = $('logNoteInput');
+        if (input) input.focus();
+      }, 0);
+    }
+
+    function closeLogNoteModal() {
+      const modal = $('logNoteModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+      logNoteTargetId = null;
+    }
+
+    async function saveLogNote(event) {
+      event.preventDefault();
+      if (!logNoteTargetId) return;
+      const input = $('logNoteInput');
+      const note = String(input ? input.value : '').trim();
+      const btn = $('logNoteSaveBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await authFetch('/api/logs/' + logNoteTargetId + '/note', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ note })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || ('HTTP ' + resp.status));
+        const savedId = logNoteTargetId;
+        closeLogNoteModal();
+        showToast(note ? '日志批注已保存' : '日志批注已清除');
+        if (data && data.item) {
+          logItemsCache = logItemsCache.map((item) =>
+            Number(item.id) === Number(savedId)
+              ? Object.assign({}, item, data.item)
+              : item
+          );
+          renderLogRows(logItemsCache, { force: false });
+        }
+        if (MODE === 'live') await loadLogs();
+      } catch (err) {
+        showToast('保存批注失败：' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 

@@ -36,7 +36,7 @@ from auth import (
     hash_password,
     verify_password,
 )
-from db import AnisDB, now_ms
+from db import AnisDB, beijing_now_text, now_ms
 from epics_env import ReadOnlyPVClient
 from proton_db import (
     ProtonDBConfigError,
@@ -244,6 +244,15 @@ def format_audit_log_line(row: dict) -> str:
     )
 
 
+def format_audit_note_line(row: dict) -> str | None:
+    note = str(row.get("note") or "").strip()
+    if not note:
+        return None
+    note_by = str(row.get("note_by") or "").strip() or "--"
+    note_at = str(row.get("note_at") or "").strip() or "--"
+    return "    ↳ [批注 | %s | %s] %s" % (note_by, note_at, note.replace("\n", " "))
+
+
 def format_export_time_full(value) -> str:
     if value in (None, ""):
         return ""
@@ -373,6 +382,9 @@ def write_audit_log_file(
         handle.write("# 格式: [北京时间] [分类] 事件正文（与前端时间轴一致，最新置顶）\n")
         for row in rows:
             handle.write(format_audit_log_line(row) + "\n")
+            note_line = format_audit_note_line(row)
+            if note_line:
+                handle.write(note_line + "\n")
 
 
 def beijing_now() -> datetime:
@@ -673,6 +685,10 @@ class SettingsPayload(BaseModel):
 class ConfirmPayload(BaseModel):
     confirmed: bool = True
     operator: str | None = Field(default=None, max_length=500)
+
+
+class AuditLogNotePayload(BaseModel):
+    note: str | None = Field(default="", max_length=2000)
 
 
 class BeamTimeItemPayload(BaseModel):
@@ -1164,7 +1180,33 @@ def api_logs(
     for item in items:
         item["time_text"] = ms_to_text(item.get("ts_ms"))
         item["message"] = audit_log_text(item)
+        item["note"] = item.get("note")
+        item["note_by"] = item.get("note_by")
+        item["note_at"] = item.get("note_at")
     return {"ok": True, "items": items}
+
+
+@app.post("/api/logs/{log_id}/note")
+def api_update_log_note(
+    log_id: int,
+    payload: AuditLogNotePayload,
+    user: dict = Depends(current_user_required),
+):
+    note = (payload.note or "").strip()
+    updated = STATE.db.update_audit_log_note(
+        log_id,
+        note,
+        note_by=user.get("username") if note else None,
+        note_at=beijing_now_text() if note else None,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="日志记录不存在")
+    updated["time_text"] = ms_to_text(updated.get("ts_ms"))
+    updated["message"] = audit_log_text(updated)
+    updated["note"] = updated.get("note")
+    updated["note_by"] = updated.get("note_by")
+    updated["note_at"] = updated.get("note_at")
+    return {"ok": True, "item": updated}
 
 
 @app.post("/api/runs/{run_id}/confirm")
